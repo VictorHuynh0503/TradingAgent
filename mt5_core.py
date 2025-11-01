@@ -1,0 +1,232 @@
+# ==================== mt5_core.py ====================
+"""
+Core MT5 functionality - handles all MetaTrader 5 operations
+Single responsibility: MT5 data and trading operations
+"""
+
+import MetaTrader5 as mt5
+import pandas as pd
+from typing import Optional, List, Dict, Any
+
+class MT5Core:
+    """Core MetaTrader 5 interface with optimized operations"""
+    
+    def __init__(self):
+        self.initialized = False
+        self.symbol_cache = {}
+        
+    def initialize(self) -> bool:
+        """Initialize MT5 connection"""
+        if not self.initialized:
+            if mt5.initialize():
+                self.initialized = True
+                print("✅ MT5 initialized successfully")
+            else:
+                print("❌ MT5 initialization failed")
+                return False
+        return True
+    
+    def shutdown(self):
+        """Shutdown MT5 connection"""
+        if self.initialized:
+            mt5.shutdown()
+            self.initialized = False
+            print("MT5 connection closed")
+    
+    def get_symbol_info(self, symbol: str) -> Optional[Any]:
+        """Get symbol information with caching"""
+        if symbol not in self.symbol_cache:
+            if not self.initialize():
+                return None
+                
+            info = mt5.symbol_info(symbol)
+            if info is None:
+                return None
+                
+            if not info.visible:
+                if not mt5.symbol_select(symbol, True):
+                    return None
+                    
+            self.symbol_cache[symbol] = info
+            
+        return self.symbol_cache[symbol]
+    
+    def get_price_data(self, symbol: str, timeframe: int = mt5.TIMEFRAME_M5, count: int = 200) -> Optional[pd.DataFrame]:
+        """Get OHLC data for a symbol"""
+        if not self.initialize():
+            return None
+            
+        try:
+            rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, count)
+            if rates is None:
+                return None
+            
+            df = pd.DataFrame(rates)
+            df['time'] = pd.to_datetime(df['time'], unit='s')
+            return df
+        except Exception as e:
+            print(f"Error getting data for {symbol}: {e}")
+            return None
+    
+    def get_enhanced_price_data(self, symbol: str, timeframe: int = mt5.TIMEFRAME_M5, 
+                               count: int = 3000, sma_periods: List[int] = [432, 1200, 2400]) -> Optional[pd.DataFrame]:
+        """Get price data with SMA indicators
+        
+        Args:
+            symbol: Trading symbol
+            timeframe: MT5 timeframe constant
+            count: Number of candles to retrieve
+            sma_periods: List of SMA periods (default: 4H equivalents on 5M: [432, 1200, 2400])
+        """
+        df = self.get_price_data(symbol, timeframe, count)
+        if df is None:
+            return None
+        
+        # Calculate SMAs
+        for i, period in enumerate(sma_periods, start=1):
+            df[f'sma_{i}'] = df['close'].rolling(window=period).mean()
+        
+        # Calculate distance vs first SMA
+        df['distance_vs_sma1'] = df['close'] - df['sma_1']
+        
+        return df
+    
+    def calculate_atr(self, df: pd.DataFrame, period: int = 7) -> Optional[float]:
+        """Calculate Average True Range"""
+        if df is None or len(df) < period + 1:
+            return None
+        
+        df_copy = df.copy()
+        df_copy['high_low'] = df_copy['high'] - df_copy['low']
+        df_copy['high_close_prev'] = abs(df_copy['high'] - df_copy['close'].shift(1))
+        df_copy['low_close_prev'] = abs(df_copy['low'] - df_copy['close'].shift(1))
+        df_copy['true_range'] = df_copy[['high_low', 'high_close_prev', 'low_close_prev']].max(axis=1)
+        df_copy['atr'] = df_copy['true_range'].rolling(window=period).mean()
+        
+        return df_copy['atr'].iloc[-1]
+  
+    def get_account_info(self) -> Optional[Dict[str, float]]:
+        """Get account information"""
+        if not self.initialize():
+            return None
+            
+        account_info = mt5.account_info()
+        if account_info:
+            return {
+                'balance': account_info.balance,
+                'equity': account_info.equity,
+                'margin': account_info.margin,
+                'free_margin': account_info.margin_free
+            }
+        return None
+
+    def calculate_lot_size(self, symbol: str, entry_price: float, stop_loss: float, risk_amount: float) -> float:
+        """Calculate lot size based on risk amount"""
+        try:
+            price_diff = abs(entry_price - stop_loss)
+            if price_diff == 0:
+                return 0.0
+            
+            lot_size = round(risk_amount / price_diff, 2)
+            return lot_size
+            
+        except Exception as e:
+            print(f"Error calculating lot size: {e}")
+            return 0.0
+    
+    def send_order(self, symbol: str, order_type: int, volume: float, **kwargs) -> Optional[Any]:
+        """Send trading order
+        
+        Args:
+            symbol: Trading symbol
+            order_type: 0 for BUY, 1 for SELL
+            volume: Lot size
+            **kwargs: Additional parameters (comment, deviation, magic)
+        """
+        if not self.initialize():
+            return None
+            
+        request = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": volume,
+            "type": order_type,
+            "deviation": kwargs.get('deviation', 20),
+            "magic": kwargs.get('magic', 234567),
+            "comment": kwargs.get('comment', 'AutoTrade'),
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+        
+        return mt5.order_send(request)
+    
+    def modify_position(self, ticket: int, symbol: str, stop_loss: Optional[float] = None, 
+                       take_profit: Optional[float] = None) -> bool:
+        """Modify position stop loss and take profit"""
+        if not self.initialize():
+            return False
+            
+        try:
+            request = {
+                "action": mt5.TRADE_ACTION_SLTP,
+                "symbol": symbol,
+                "position": ticket,
+                "sl": stop_loss,
+                "tp": take_profit,
+            }
+            
+            result = mt5.order_send(request)
+            if result and result.retcode == mt5.TRADE_RETCODE_DONE:
+                print(f"Modified position {ticket}")
+                return True
+            return False
+        except Exception as e:
+            print(f"Error modifying position: {e}")
+            return False
+    
+    def close_position(self, ticket: int, symbol: str, volume: float) -> bool:
+        """Close position (full or partial)"""
+        if not self.initialize():
+            return False
+            
+        try:
+            positions = mt5.positions_get(symbol=symbol)
+            position = None
+            
+            for pos in positions:
+                if pos.ticket == ticket:
+                    position = pos
+                    break
+            
+            if position is None:
+                return False
+            
+            # Reverse order type for closing
+            order_type = 1 if position.type == 0 else 0  # SELL to close BUY, BUY to close SELL
+            
+            request = {
+                "action": mt5.TRADE_ACTION_DEAL,
+                "symbol": symbol,
+                "volume": volume,
+                "type": order_type,
+                "position": ticket,
+                "deviation": 20,
+                "magic": 234567,
+                "comment": "Close_Position",
+                "type_filling": mt5.ORDER_FILLING_IOC,
+            }
+            
+            result = mt5.order_send(request)
+            return result and result.retcode == mt5.TRADE_RETCODE_DONE
+            
+        except Exception as e:
+            print(f"Error closing position: {e}")
+            return False
+    
+    def get_positions(self, symbol: Optional[str] = None) -> List[Any]:
+        """Get current positions"""
+        if not self.initialize():
+            return []
+            
+        positions = mt5.positions_get(symbol=symbol) if symbol else mt5.positions_get()
+        return list(positions) if positions else []
