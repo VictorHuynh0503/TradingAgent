@@ -33,21 +33,22 @@ def main():
                        help='ATR calculation period')
     parser.add_argument('--atr-min', type=float, default=1.75,
                        help='Minimum ATR multiplier for entry signal')
-    parser.add_argument('--atr-max', type=float, default=2.25,
+    parser.add_argument('--atr-max', type=float, default=5.0,
                        help='Maximum ATR multiplier for entry signal')
-    parser.add_argument('--atr-sl', type=float, default=3.0,
+    parser.add_argument('--atr-sl', type=float, default=2.5,
                        help='ATR multiplier for stop loss distance')
     parser.add_argument('--max-sma-std', type=float, default=3.0,
                        help='Maximum SMA distance in standard deviations')
     
     # Take profit parameters
-    parser.add_argument('--tp1-mult', type=float, default=1.0,
+    parser.add_argument('--tp1-mult', type=float, default=1.2,
                        help='TP1 candle range multiplier')
     parser.add_argument('--tp2-mult', type=float, default=2.0,
                        help='TP2 candle range multiplier')
-    parser.add_argument('--tp3-mult', type=float, default=5.0,
+    parser.add_argument('--tp3-mult', type=float, default=4.0,
                        help='TP3 candle range multiplier')
-    
+    parser.add_argument('--tp4-mult', type=float, default=8.0,
+                       help='TP4 candle range multiplier')    
     args = parser.parse_args()
     
     # Get Telegram credentials
@@ -74,6 +75,7 @@ def main():
     print(f"  TP1: {args.tp1_mult}x candle range")
     print(f"  TP2: {args.tp2_mult}x candle range")
     print(f"  TP3: {args.tp3_mult}x candle range")
+    print(f"  TP4: {args.tp4_mult}x candle range")
     print("=" * 60)
     print()
     

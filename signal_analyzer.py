@@ -12,7 +12,7 @@ class SignalAnalyzer:
     """Analyzes market data for trading signals with configurable parameters"""
     
     def __init__(self, mt5_core: MT5Core, atr_period: int = 14, 
-                 atr_multiplier_min: float = 1.75, atr_multiplier_max: float = 2.25,
+                 atr_multiplier_min: float = 1.75, atr_multiplier_max: float = 5,
                  max_sma_distance_std: float = 3.0):
         """
         Initialize signal analyzer
@@ -53,6 +53,24 @@ class SignalAnalyzer:
         if df is None or len(df) < self.atr_period + 2:
             return None
         
+        # EMA conditions
+        df['long_ema_condition'] = (
+            (df['open'] > df['sma_1']) &
+            (df['close'] > df['sma_1']) &
+            (df['open'].shift(1) > df['sma_1'].shift(1)) &
+            (df['close'].shift(1) > df['sma_1'].shift(1)) &
+            (df['open'].shift(2) > df['sma_1'].shift(2)) &
+            (df['close'].shift(2) > df['sma_1'].shift(2))
+        )
+        
+        df['short_ema_condition'] = (
+            (df['open'] < df['sma_1']) &
+            (df['close'] < df['sma_1']) &
+            (df['open'].shift(1) < df['sma_1'].shift(1)) &
+            (df['close'].shift(1) < df['sma_1'].shift(1)) &
+            (df['open'].shift(2) < df['sma_1'].shift(2)) &
+            (df['close'].shift(2) < df['sma_1'].shift(2))
+        )
         current_candle = df.iloc[-2]  # Use completed candle
         atr = self.mt5_core.calculate_atr(df, self.atr_period)
         
@@ -87,16 +105,15 @@ class SignalAnalyzer:
         # Check SMA distance condition
         if ma_distance_ratio > self.max_sma_distance_std:
             return None
-        
-        #Check Volume
-        if current_candle['volume'] < 300:
-            return None
+
         
         # Determine direction: 0 = buy (long), 1 = sell (short)
         direction = 0 if current_candle['close'] > current_candle['open'] else 1
         
-        # Check SMA alignment
-        if not self._check_sma_condition(current_candle, direction):
+        # Check SMA for long/short condition
+        if direction == 0 and not current_candle['long_ema_condition']:
+            return None
+        if direction == 1 and not current_candle['short_ema_condition']:
             return None
         
         # Valid signal found
@@ -115,22 +132,23 @@ class SignalAnalyzer:
             'sma_distance_std': ma_distance_ratio
         }
     
-    def _check_sma_condition(self, candle: pd.Series, direction: int) -> bool:
-        """Check SMA alignment condition
+    # def _check_sma_condition(self, candle: pd.Series, direction: int) -> bool:
+    #     """Check SMA alignment condition
         
-        Args:
-            candle: Current candle data
-            direction: 0 for buy, 1 for sell
-        """
-        sma1 = candle['sma_1']
-        sma2 = candle['sma_2']
-        sma3 = candle['sma_3']
-        price = candle['close']
+    #     Args:
+    #         candle: Current candle data
+    #         direction: 0 for buy, 1 for sell
+    #     """
+    #     sma1 = candle['sma_1']
+    #     sma2 = candle['sma_2']
+    #     sma3 = candle['sma_3']
+    #     price_close = candle['close']
+    #     price_open = candle['open']
         
-        if direction == 0:  # Buy
-            return sma1 > sma3 or price > sma2
-        else:  # Sell
-            return sma1 < sma3 or price < sma2
+    #     if direction == 0:  # Buy
+    #         return price_open > sma1 
+    #     else:  # Sell
+    #         return sma1 < sma3 or price < sma2
     
     def get_market_status(self, symbol: str) -> str:
         """Get current market status for a symbol"""

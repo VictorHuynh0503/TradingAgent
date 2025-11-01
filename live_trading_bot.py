@@ -14,8 +14,8 @@ class LiveTradingBot:
     """Main trading bot with configurable risk management"""
     
     def __init__(self, symbol: str, risk_amount: float = 50.0, 
-                 atr_multiplier_sl: float = 3.0,
-                 tp_multipliers: tuple = (1, 2, 5),
+                 atr_multiplier_sl: float = 2.5,
+                 tp_multipliers: tuple = (1.2,2,4,8),
                  telegram_bot: Optional[TelegramBot] = None,
                  **signal_params):
         """
@@ -171,13 +171,14 @@ class LiveTradingBot:
                 tp_1 = entry_price + candle_range * self.tp_multipliers[0]
                 tp_2 = entry_price + candle_range * self.tp_multipliers[1]
                 tp_3 = entry_price + candle_range * self.tp_multipliers[2]
+                tp_4 = entry_price + candle_range * self.tp_multipliers[3]
             else:  # SELL
                 order_type = 1
                 stop_loss = signal_open + stop_range  # SL above entry
                 tp_1 = entry_price - candle_range * self.tp_multipliers[0]
                 tp_2 = entry_price - candle_range * self.tp_multipliers[1]
                 tp_3 = entry_price - candle_range * self.tp_multipliers[2]
-            
+                tp_4 = entry_price - candle_range * self.tp_multipliers[3]
             # Calculate lot size
             lot_size = self.mt5_core.calculate_lot_size(self.symbol, entry_price, stop_loss, self.risk_amount)
             
@@ -202,10 +203,12 @@ class LiveTradingBot:
                     'tp_1': tp_1,
                     'tp_2': tp_2,
                     'tp_3': tp_3,
+                    'tp_4': tp_4,
                     'current_stage': 0,  # 0: initial, 1: tp1_hit, 2: tp2_hit, 3: tp3_hit
                     'tp_1_hit': False,
                     'tp_2_hit': False,
                     'tp_3_hit': False,
+                    'tp_4_hit': False,
                     'signal_info': signal
                 }
                 
@@ -304,6 +307,9 @@ class LiveTradingBot:
                 elif trade_info['tp_2_hit'] and not trade_info['tp_3_hit'] and current_price >= trade_info['tp_3']:
                     self._handle_tp_hit(ticket, trade_info, current_price, 3)
                     trades_to_remove.append(ticket)
+                elif trade_info['tp_3_hit'] and not trade_info['tp_4_hit'] and current_price >= trade_info['tp_4']:
+                    self._handle_tp_hit(ticket, trade_info, current_price, 4)
+                    trades_to_remove.append(ticket)
                     
             else:  # SELL trade
                 # Check stop loss (above entry)
@@ -319,6 +325,9 @@ class LiveTradingBot:
                     self._handle_tp_hit(ticket, trade_info, current_price, 2)
                 elif trade_info['tp_2_hit'] and not trade_info['tp_3_hit'] and current_price <= trade_info['tp_3']:
                     self._handle_tp_hit(ticket, trade_info, current_price, 3)
+                    trades_to_remove.append(ticket)
+                elif trade_info['tp_3_hit'] and not trade_info['tp_4_hit'] and current_price <= trade_info['tp_4']:
+                    self._handle_tp_hit(ticket, trade_info, current_price, 4)
                     trades_to_remove.append(ticket)
         
         # Remove completed trades
@@ -360,7 +369,7 @@ class LiveTradingBot:
             # Determine lot to close and new SL
             if tp_level == 1:
                 lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
-                new_sl = trade_info['entry_price']  # Move to breakeven
+                # new_sl = trade_info['entry_price']  # Move to breakeven
                 stage_emoji = "🎯"
             elif tp_level == 2:
                 lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
@@ -372,7 +381,17 @@ class LiveTradingBot:
                 else:  # SELL
                     new_sl = tp1 + (atr * self.atr_multiplier_sl)  # SL above TP1
                 stage_emoji = "🎯🎯"
-            else:  # tp_level == 3
+            elif tp_level == 3:
+                lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
+                atr = trade_info['signal_info']['atr']
+                tp2 = trade_info['tp_2']
+                # Move SL below TP2 for protection (but still in profit)
+                if trade_info['direction'] == 0:  # BUY
+                    new_sl = tp2 - (atr * self.atr_multiplier_sl)  # SL below TP2
+                else:  # SELL
+                    new_sl = tp2 + (atr * self.atr_multiplier_sl)  # SL above TP2
+                stage_emoji = "🎯🎯🎯"
+            else:  # tp_level == 4
                 lot_to_close = trade_info['remaining_lot_size']
                 new_sl = None
                 stage_emoji = "🎯🎯🎯"

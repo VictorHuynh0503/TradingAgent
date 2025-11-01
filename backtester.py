@@ -113,16 +113,26 @@ class Backtester:
         self.df['meets_atr_threshold'] = (
             (self.df['atr_ratio'] >= self.atr_multiplier_min) & 
             (self.df['atr_ratio'] <= self.atr_multiplier_max)
+            &(self.df['tick_volume']>300)
         )
         
         # EMA conditions
         self.df['long_ema_condition'] = (
-            (self.df['ema_9'] > self.df['ema_50']) | 
-            (self.df['close'] > self.df['ema_25'])
+            (self.df['open'] > self.df['ema_9']) &
+            (self.df['close'] > self.df['ema_9']) &
+            (self.df['open'].shift(1) > self.df['ema_9'].shift(1)) &
+            (self.df['close'].shift(1) > self.df['ema_9'].shift(1)) &
+            (self.df['open'].shift(2) > self.df['ema_9'].shift(2)) &
+            (self.df['close'].shift(2) > self.df['ema_9'].shift(2))
         )
+        
         self.df['short_ema_condition'] = (
-            (self.df['ema_9'] < self.df['ema_50']) | 
-            (self.df['close'] < self.df['ema_25'])
+            (self.df['open'] < self.df['ema_9']) &
+            (self.df['close'] < self.df['ema_9']) &
+            (self.df['open'].shift(1) < self.df['ema_9'].shift(1)) &
+            (self.df['close'].shift(1) < self.df['ema_9'].shift(1)) &
+            (self.df['open'].shift(2) < self.df['ema_9'].shift(2)) &
+            (self.df['close'].shift(2) < self.df['ema_9'].shift(2))
         )
         
         # Distance filter (avoid extreme volatility) - use dynamic max_sma_distance_std
@@ -286,21 +296,21 @@ class Backtester:
                     close_size = remaining_size / 2
                     realized_pnl += (tp1 - entry_price) * close_size
                     remaining_size -= close_size
-                    current_sl = entry_price
+                    # current_sl = entry_price
                     tp1_hit = True
                 
                 elif tp1_hit and not tp2_hit and bar['high'] >= tp2:
                     close_size = remaining_size / 2
                     realized_pnl += (tp2 - entry_price) * close_size
                     remaining_size -= close_size
-                    current_sl = tp1
+                    current_sl = tp1 - risk_distance
                     tp2_hit = True
                 
                 elif tp2_hit and not tp3_hit and bar['high'] >= tp3:
                     close_size = remaining_size / 2
                     realized_pnl += (tp3 - entry_price) * close_size
-                    remaining_size -= close_size
-                    current_sl = tp2
+                    remaining_size -= close_size 
+                    current_sl = tp2 - risk_distance
                     tp3_hit = True
 
                 elif tp3_hit and not tp4_hit and bar['high'] >= tp4:
@@ -357,21 +367,21 @@ class Backtester:
                     close_size = remaining_size / 2
                     realized_pnl += (entry_price - tp1) * close_size
                     remaining_size -= close_size
-                    current_sl = entry_price
+                    # current_sl = entry_price
                     tp1_hit = True
                 
                 elif tp1_hit and not tp2_hit and bar['low'] <= tp2:
                     close_size = remaining_size / 2
                     realized_pnl += (entry_price - tp2) * close_size
                     remaining_size -= close_size
-                    current_sl = tp1 
+                    current_sl = tp1 + risk_distance
                     tp2_hit = True
                 
                 elif tp2_hit and not tp3_hit and bar['low'] <= tp3:
                     close_size = remaining_size / 2
                     realized_pnl += (entry_price - tp3) * close_size
                     remaining_size -= close_size
-                    current_sl = tp2
+                    current_sl = tp2 + risk_distance
                     tp3_hit = True
 
                 elif tp3_hit and not tp4_hit and bar['low'] <= tp4:

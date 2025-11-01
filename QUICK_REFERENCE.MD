@@ -92,75 +92,6 @@ TP2_HIT = 2      # After TP2 hit
 TP3_HIT = 3      # After TP3 hit (trade complete)
 ```
 
-## Configuration Presets
-
-### Default (Balanced)
-- ATR Entry: 1.75x - 2.25x
-- ATR SL: 3.0x
-- Risk: $100
-- TP: 1x, 2x, 5x
-
-### Conservative (Lower Risk)
-- ATR Entry: 2.0x - 2.5x
-- ATR SL: 3.5x
-- Risk: $50
-- TP: 1x, 2x, 4x
-
-### Aggressive (Higher Reward)
-- ATR Entry: 1.5x - 2.0x
-- ATR SL: 2.5x
-- Risk: $150
-- TP: 1.5x, 3x, 6x
-
-## Example Configurations
-
-### Low Risk, Tight Stops
-```bash
-python main.py EURUSD --risk 50 --atr-sl 2.5 --atr-min 2.0
-```
-
-### High Risk, Wide Stops
-```bash
-python main.py BTCUSD --risk 200 --atr-sl 4.0 --atr-min 1.5 --atr-max 2.0
-```
-
-### Quick Profits
-```bash
-python main.py XAUUSD --tp1-mult 0.5 --tp2-mult 1.0 --tp3-mult 2.5
-```
-
-### Patient Trader
-```bash
-python main.py BTCUSD --tp1-mult 2.0 --tp2-mult 4.0 --tp3-mult 8.0
-```
-
-## Trade Logic Flow
-
-### Entry Logic
-1. Check ATR ratio: `atr_min <= candle_range/atr <= atr_max`
-2. Check SMA distance: `abs(price - sma_1) / std <= max_sma_distance_std`
-3. Check SMA alignment:
-   - BUY: `sma_1 > sma_3` OR `price > sma_2`
-   - SELL: `sma_1 < sma_3` OR `price < sma_2`
-4. Calculate levels and execute
-
-### Exit Logic (BUY Example)
-```
-Entry: 50000
-SL: 49500 (entry - 3*ATR)
-TP1: 51000 (entry + 1*candle_range) → Close 50%, Move SL to entry
-TP2: 52000 (entry + 2*candle_range) → Close 50%, Move SL to TP1-3*ATR (below TP1, locks profit)
-TP3: 55000 (entry + 5*candle_range) → Close 100%, Trade complete
-```
-
-### Exit Logic (SELL Example)
-```
-Entry: 50000
-SL: 50500 (entry + 3*ATR)
-TP1: 49000 (entry - 1*candle_range) → Close 50%, Move SL to entry
-TP2: 48000 (entry - 2*candle_range) → Close 50%, Move SL to TP1+3*ATR (above TP1, locks profit)
-TP3: 45000 (entry - 5*candle_range) → Close 100%, Trade complete
-```
 
 ## Debugging Tips
 
@@ -180,34 +111,6 @@ SMA distance ratio: 1.25 (std: 0.00060)
 ==================================================
 ```
 
-### Monitor Trade Execution
-```
-Executing Order:
-<TradeResult retcode=10009 ...>
-```
-
-### Verify Position Management
-```
-Modified position 123456
-```
-
-## Common Issues & Solutions
-
-### "Lot size too small"
-- Increase risk amount: `--risk 150`
-- Reduce SL distance: `--atr-sl 2.5`
-
-### "No signals detected"
-- Widen ATR range: `--atr-min 1.5 --atr-max 2.5`
-- Increase SMA distance: `--max-sma-std 4.0`
-
-### Trades hitting SL too often
-- Increase ATR SL: `--atr-sl 4.0`
-- Tighten entry criteria: `--atr-min 2.0`
-
-### Not reaching TP3
-- Reduce TP3 multiplier: `--tp3-mult 4.0`
-- Use more conservative TP levels
 
 ## Testing Workflow
 

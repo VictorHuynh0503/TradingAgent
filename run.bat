@@ -17,6 +17,6 @@ pip install -r requirements.txt
 
 REM Run the application
 echo Starting application...
-python main.py BTCUSD --risk 10 --atr-sl 3.0 --atr-min 1.75 --atr-max 2.0
+python main.py BTCUSD --risk 100
 
 pause
