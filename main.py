@@ -13,7 +13,9 @@ from live_trading_bot import LiveTradingBot
 
 # Load environment variables
 load_dotenv()
-
+# Get Telegram credentials
+bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
+chat_id = os.environ.get('TELEGRAM_CHAT_ID')
 def main():
     """Main entry point for the trading system"""
     parser = argparse.ArgumentParser(
@@ -51,9 +53,7 @@ def main():
                        help='TP4 candle range multiplier')    
     args = parser.parse_args()
     
-    # Get Telegram credentials
-    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
-    chat_id = os.environ.get('TELEGRAM_CHAT_ID')
+    
     
     if not bot_token or not chat_id:
         print("❌ Missing Telegram credentials. Please set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env file")

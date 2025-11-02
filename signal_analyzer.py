@@ -89,7 +89,7 @@ class SignalAnalyzer:
         distances_sma1 = df['distance_vs_sma1'].dropna()
         std_dist_sma1 = distances_sma1.std()
         current_distance = current_candle['distance_vs_sma1']
-        ma_distance_ratio = 0 if std_dist_sma1 == 0 else abs(current_distance / std_dist_sma1)
+        ma_distance_ratio = 0 if std_dist_sma1 == 0 else abs((current_distance + candle_range) / std_dist_sma1)
         
         # Debug logging
         print(f"Candle time: {candle_time}")

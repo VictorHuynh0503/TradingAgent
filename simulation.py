@@ -203,8 +203,7 @@ def run_all_optimizations(Backtester, df):
 if __name__ == "__main__":
     # Example usage:
     from backtester import Backtester
-    import pandas as pd
-    df = pd.read_csv('your_data.csv')
-    
-    #
+    from mt5_core import MT5Core
+    mt5_core = MT5Core()
+    df = mt5_core.get_price_data(symbol='XAUUSD', count=99999)
     results = run_all_optimizations(Backtester, df)

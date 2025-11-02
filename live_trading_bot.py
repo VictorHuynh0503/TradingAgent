@@ -41,9 +41,9 @@ class LiveTradingBot:
         self.signal_analyzer = SignalAnalyzer(self.mt5_core, **signal_params)
         self.telegram_bot = telegram_bot
         
-        # if self.telegram_bot:
-        #     self.chart_generator = ChartGenerator(self.mt5_core, self.telegram_bot)
-        #     self._setup_telegram_commands()
+        if self.telegram_bot:
+            # self.chart_generator = ChartGenerator(self.mt5_core, self.telegram_bot)
+            self._setup_telegram_commands()
         
         # Validate symbol
         if not self.mt5_core.get_symbol_info(symbol):
@@ -365,17 +365,21 @@ class LiveTradingBot:
         try:
             symbol_info = self.mt5_core.get_symbol_info(self.symbol)
             digits = symbol_info.digits if symbol_info else 5
-            
+
+            # default new_sl so variable always exists
+            new_sl = None
+
             # Determine lot to close and new SL
             if tp_level == 1:
+                # close 50% of initial position, move SL to breakeven
                 lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
-                # new_sl = trade_info['entry_price']  # Move to breakeven
+                new_sl = trade_info['entry_price']
                 stage_emoji = "🎯"
             elif tp_level == 2:
                 lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
                 atr = trade_info['signal_info']['atr']
                 tp1 = trade_info['tp_1']
-                # Move SL below TP1 for protection (but still in profit)
+                # Move SL below/above TP1 for protection (but still in profit)
                 if trade_info['direction'] == 0:  # BUY
                     new_sl = tp1 - (atr * self.atr_multiplier_sl)  # SL below TP1
                 else:  # SELL
@@ -385,42 +389,51 @@ class LiveTradingBot:
                 lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
                 atr = trade_info['signal_info']['atr']
                 tp2 = trade_info['tp_2']
-                # Move SL below TP2 for protection (but still in profit)
+                # Move SL below/above TP2 for protection (but still in profit)
                 if trade_info['direction'] == 0:  # BUY
                     new_sl = tp2 - (atr * self.atr_multiplier_sl)  # SL below TP2
                 else:  # SELL
                     new_sl = tp2 + (atr * self.atr_multiplier_sl)  # SL above TP2
                 stage_emoji = "🎯🎯🎯"
-            else:  # tp_level == 4
+            else:  # tp_level == 4 (final)
                 lot_to_close = trade_info['remaining_lot_size']
                 new_sl = None
-                stage_emoji = "🎯🎯🎯"
-            
+                stage_emoji = "🎯🎯🎯🎯"
+
             # Close partial position
             if self.mt5_core.close_position(ticket, self.symbol, lot_to_close):
                 # Update trade info
                 trade_info[f'tp_{tp_level}_hit'] = True
                 trade_info['remaining_lot_size'] -= lot_to_close
                 trade_info['current_stage'] = tp_level
-                
-                # Move stop loss (except for TP3)
+
+                # Move stop loss (if applicable)
                 if new_sl is not None:
                     self.mt5_core.modify_position(ticket, self.symbol, new_sl, None)
                     trade_info['stop_loss'] = new_sl
-                
-                # Send notification
+
+                # Send notification for all TP levels
                 if self.telegram_bot:
                     msg = f"{stage_emoji} TP{tp_level} HIT #{ticket}\n"
                     msg += f"Price: {current_price:.{digits}f}\n"
-                    
-                    if tp_level == 3:
-                        msg += "Trade completed successfully!"
+                    # Provide details depending on which TP was hit
+                    if tp_level == 4:
+                        msg += "Trade completed successfully!\n"
+                        msg += f"Closed: {lot_to_close:.2f} lots\n"
                     else:
-                        msg += f"Closed: 50% of {'remaining ' if tp_level == 2 else ''}position\n"
-                        msg += f"Stop Loss moved to: {new_sl:.{digits}f}"
-                    
+
+                        closed_desc = "50% of remaining position"
+                        msg += f"Closed: {closed_desc}\n"
+                        msg += f"Closed lots: {lot_to_close:.2f}\n"
+                        if new_sl is not None:
+                            msg += f"Stop Loss moved to: {new_sl:.{digits}f}\n"
+
+                    # final summary fields
+                    msg += f"Remaining lots: {trade_info['remaining_lot_size']:.2f}\n"
+                    msg += f"Stage: TP{trade_info['current_stage']}"
+
                     self.telegram_bot.send_message(msg)
-            
+
         except Exception as e:
             print(f"Error handling TP{tp_level}: {e}")
     
@@ -435,7 +448,7 @@ class LiveTradingBot:
                 f"Symbol: {self.symbol}\n"
                 f"Risk per Trade: ${self.risk_amount}\n"
                 f"Strategy: ATR-based Multi-Stage TP\n\n"
-                f"Commands: /tradestatus, /stopalgo, /balance, /trades, /status, /charts"
+                f"Commands: /tradestatus, /stopalgo, /balance, /trades, /status"
             )
         
         self.running = True
