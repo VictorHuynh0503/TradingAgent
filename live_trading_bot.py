@@ -9,6 +9,7 @@ from typing import Dict, Any, Optional
 from mt5_core import MT5Core
 from signal_analyzer import SignalAnalyzer
 from telegram_bot import TelegramBot
+from chart_generator import ChartGenerator
 
 class LiveTradingBot:
     """Main trading bot with configurable risk management"""
@@ -42,7 +43,7 @@ class LiveTradingBot:
         self.telegram_bot = telegram_bot
         
         if self.telegram_bot:
-            # self.chart_generator = ChartGenerator(self.mt5_core, self.telegram_bot)
+            self.chart_generator = ChartGenerator(self.mt5_core, self.telegram_bot)
             self._setup_telegram_commands()
         
         # Validate symbol
