@@ -182,7 +182,7 @@ class LiveTradingBot:
             # Calculate lot size
             lot_size = self.mt5_core.calculate_lot_size(self.symbol, entry_price, stop_loss, self.risk_amount)
             
-            if lot_size < 0.01:
+            if lot_size < 0.05:
                 self.telegram_bot.send_message(f"❌ Lot size too small: {lot_size:.4f}")
                 return False
             
@@ -379,21 +379,13 @@ class LiveTradingBot:
                 lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
                 atr = trade_info['signal_info']['atr']
                 tp1 = trade_info['tp_1']
-                # Move SL below/above TP1 for protection (but still in profit)
-                if trade_info['direction'] == 0:  # BUY
-                    new_sl = tp1 - (atr * self.atr_multiplier_sl)  # SL below TP1
-                else:  # SELL
-                    new_sl = tp1 + (atr * self.atr_multiplier_sl)  # SL above TP1
+                new_sl = tp1
                 stage_emoji = "🎯🎯"
             elif tp_level == 3:
                 lot_to_close = round(trade_info['remaining_lot_size'] / 2, 2)
                 atr = trade_info['signal_info']['atr']
                 tp2 = trade_info['tp_2']
-                # Move SL below/above TP2 for protection (but still in profit)
-                if trade_info['direction'] == 0:  # BUY
-                    new_sl = tp2 - (atr * self.atr_multiplier_sl)  # SL below TP2
-                else:  # SELL
-                    new_sl = tp2 + (atr * self.atr_multiplier_sl)  # SL above TP2
+                new_sl = tp2  
                 stage_emoji = "🎯🎯🎯"
             else:  # tp_level == 4 (final)
                 lot_to_close = trade_info['remaining_lot_size']
@@ -416,24 +408,6 @@ class LiveTradingBot:
                 if self.telegram_bot:
                     msg = f"{stage_emoji} TP{tp_level} HIT #{ticket}\n"
                     msg += f"Price: {current_price:.{digits}f}\n"
-<<<<<<< HEAD
-                    # Provide details depending on which TP was hit
-                    if tp_level == 4:
-                        msg += "Trade completed successfully!\n"
-                        msg += f"Closed: {lot_to_close:.2f} lots\n"
-                    else:
-
-                        closed_desc = "50% of remaining position"
-                        msg += f"Closed: {closed_desc}\n"
-                        msg += f"Closed lots: {lot_to_close:.2f}\n"
-                        if new_sl is not None:
-                            msg += f"Stop Loss moved to: {new_sl:.{digits}f}\n"
-
-                    # final summary fields
-                    msg += f"Remaining lots: {trade_info['remaining_lot_size']:.2f}\n"
-                    msg += f"Stage: TP{trade_info['current_stage']}"
-
-=======
                     
                     if tp_level == 4:
                         msg += "Trade completed successfully!"
@@ -442,7 +416,6 @@ class LiveTradingBot:
                         if new_sl is not None:
                             msg += f"Stop Loss moved to: {new_sl:.{digits}f}"
                     
->>>>>>> fe3661da4e91da6e056d961146f7c0d5d9cb6d8b
                     self.telegram_bot.send_message(msg)
 
         except Exception as e:
