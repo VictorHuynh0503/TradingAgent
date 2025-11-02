@@ -41,9 +41,9 @@ class LiveTradingBot:
         self.signal_analyzer = SignalAnalyzer(self.mt5_core, **signal_params)
         self.telegram_bot = telegram_bot
         
-        # if self.telegram_bot:
-        #     self.chart_generator = ChartGenerator(self.mt5_core, self.telegram_bot)
-        #     self._setup_telegram_commands()
+        if self.telegram_bot:
+            # self.chart_generator = ChartGenerator(self.mt5_core, self.telegram_bot)
+            self._setup_telegram_commands()
         
         # Validate symbol
         if not self.mt5_core.get_symbol_info(symbol):
@@ -413,11 +413,12 @@ class LiveTradingBot:
                     msg = f"{stage_emoji} TP{tp_level} HIT #{ticket}\n"
                     msg += f"Price: {current_price:.{digits}f}\n"
                     
-                    if tp_level == 3:
+                    if tp_level == 4:
                         msg += "Trade completed successfully!"
                     else:
-                        msg += f"Closed: 50% of {'remaining ' if tp_level == 2 else ''}position\n"
-                        msg += f"Stop Loss moved to: {new_sl:.{digits}f}"
+                        msg += f"{stage_emoji} Closed: 50% of position\n"
+                        if new_sl is not None:
+                            msg += f"Stop Loss moved to: {new_sl:.{digits}f}"
                     
                     self.telegram_bot.send_message(msg)
             
