@@ -416,6 +416,7 @@ class LiveTradingBot:
                 if self.telegram_bot:
                     msg = f"{stage_emoji} TP{tp_level} HIT #{ticket}\n"
                     msg += f"Price: {current_price:.{digits}f}\n"
+<<<<<<< HEAD
                     # Provide details depending on which TP was hit
                     if tp_level == 4:
                         msg += "Trade completed successfully!\n"
@@ -432,6 +433,16 @@ class LiveTradingBot:
                     msg += f"Remaining lots: {trade_info['remaining_lot_size']:.2f}\n"
                     msg += f"Stage: TP{trade_info['current_stage']}"
 
+=======
+                    
+                    if tp_level == 4:
+                        msg += "Trade completed successfully!"
+                    else:
+                        msg += f"{stage_emoji} Closed: 50% of position\n"
+                        if new_sl is not None:
+                            msg += f"Stop Loss moved to: {new_sl:.{digits}f}"
+                    
+>>>>>>> fe3661da4e91da6e056d961146f7c0d5d9cb6d8b
                     self.telegram_bot.send_message(msg)
 
         except Exception as e:

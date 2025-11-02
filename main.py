@@ -96,7 +96,7 @@ def main():
             symbol=args.symbol,
             risk_amount=args.risk,
             atr_multiplier_sl=args.atr_sl,
-            tp_multipliers=(args.tp1_mult, args.tp2_mult, args.tp3_mult),
+            tp_multipliers=(args.tp1_mult, args.tp2_mult, args.tp3_mult,args.tp4_mult),
             telegram_bot=telegram_bot,
             **signal_params
         )
