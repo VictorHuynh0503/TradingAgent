@@ -7,13 +7,16 @@ Single responsibility: Market signal detection and analysis
 import pandas as pd
 from typing import Optional, Dict, Any
 from mt5_core import MT5Core
+import numpy as np
+import math
 
 class SignalAnalyzer:
     """Analyzes market data for trading signals with configurable parameters"""
     
     def __init__(self, mt5_core: MT5Core, atr_period: int = 14, 
-                 atr_multiplier_min: float = 1.75, atr_multiplier_max: float = 5,
-                 max_sma_distance_std: float = 3.0):
+                 atr_multiplier_min: float = 1.75, atr_multiplier_max: float = 4,
+                 max_sma_distance_std: float = 3.0,
+                 atr_h4_slope_threshold: float = 0.0):
         """
         Initialize signal analyzer
         
@@ -30,6 +33,7 @@ class SignalAnalyzer:
         self.atr_multiplier_max = atr_multiplier_max
         self.max_sma_distance_std = max_sma_distance_std
         self.last_signal_times = {}
+        self.atr_h4_slope_threshold = atr_h4_slope_threshold
     
     def check_atr_signal(self, symbol: str) -> Optional[Dict[str, Any]]:
         """Check for ATR-based signal
@@ -50,6 +54,41 @@ class SignalAnalyzer:
             }
         """
         df = self.mt5_core.get_enhanced_price_data(symbol, count=28800)
+        df_4h = self.mt5_core.get_price_data_4h(symbol, count=40)
+        # Calculate ATR of the H4 dataframe
+        if df_4h is None or len(df_4h) < self.atr_period + 1:
+            return None
+        
+        # Calculate H4 ATR for each candle
+        df_4h['high_low'] = df_4h['high'] - df_4h['low']
+        df_4h['high_close_prev'] = abs(df_4h['high'] - df_4h['close'].shift(1))
+        df_4h['low_close_prev'] = abs(df_4h['low'] - df_4h['close'].shift(1))
+        df_4h['true_range'] = df_4h[['high_low', 'high_close_prev', 'low_close_prev']].max(axis=1)
+        df_4h['atr_h4'] = df_4h['true_range'].rolling(window=self.atr_period).mean()
+        
+        # Get last 5 completed candles (excluding the very last one)
+        # If we have 7 candles: indices 0,1,2,3,4,5,6
+        # We want: 1,2,3,4,5 (excluding index 0 as oldest and index 6 as current incomplete)
+        if len(df_4h) < 7:
+            return None
+        
+        atr_values = df_4h['atr_h4'].iloc[-6:-1].values  # Last 5 completed candles
+        
+        # Calculate linear regression to determine trend
+        x = np.arange(len(atr_values))
+        slope, intercept = np.polyfit(x, atr_values, 1)
+        
+        # Normalize slope by average ATR to get percentage change
+        avg_atr = np.mean(atr_values)
+        
+        slope_percentage = (slope / avg_atr) * 100 if avg_atr != 0 else 0
+        
+        # ATR is reducing if slope percentage is below threshold (negative)
+        atr_reducing = 1 if slope_percentage < self.atr_h4_slope_threshold else 0
+        
+        print(f"H4 ATR values (last 5 completed): {atr_values}")
+        print(f"ATR trend slope: {slope:.2f}, Slope %: {slope_percentage:.2f}%, ATR reducing: {atr_reducing}")
+        
         if df is None or len(df) < self.atr_period + 2:
             return None
         
@@ -72,6 +111,7 @@ class SignalAnalyzer:
             (df['close'].shift(2) < df['sma_1'].shift(2))
         )
         current_candle = df.iloc[-2]  # Use completed candle
+
         atr = self.mt5_core.calculate_atr(df, self.atr_period)
         
         if pd.isna(atr) or atr == 0:
@@ -106,14 +146,22 @@ class SignalAnalyzer:
         if ma_distance_ratio > self.max_sma_distance_std:
             return None
 
+        #Check ATR slope condition
+        if not atr_reducing:
+            print(f"ATR consolidation is not met: {atr_values}")
+            return None
         
         # Determine direction: 0 = buy (long), 1 = sell (short)
         direction = 0 if current_candle['close'] > current_candle['open'] else 1
         
         # Check SMA for long/short condition
-        if direction == 0 and not current_candle['long_ema_condition']:
+        if direction == 0 \
+        and not current_candle['long_ema_condition'] \
+        and not self._check_sma_condition(current_candle,direction):
             return None
-        if direction == 1 and not current_candle['short_ema_condition']:
+        if direction == 1 \
+        and not current_candle['short_ema_condition'] \
+        and not self._check_sma_condition(current_candle,direction):
             return None
         
         # Valid signal found
@@ -132,23 +180,23 @@ class SignalAnalyzer:
             'sma_distance_std': ma_distance_ratio
         }
     
-    # def _check_sma_condition(self, candle: pd.Series, direction: int) -> bool:
-    #     """Check SMA alignment condition
+    def _check_sma_condition(self, candle: pd.Series, direction: int) -> bool:
+        """Check SMA alignment condition
         
-    #     Args:
-    #         candle: Current candle data
-    #         direction: 0 for buy, 1 for sell
-    #     """
-    #     sma1 = candle['sma_1']
-    #     sma2 = candle['sma_2']
-    #     sma3 = candle['sma_3']
-    #     price_close = candle['close']
-    #     price_open = candle['open']
+        Args:
+            candle: Current candle data
+            direction: 0 for buy, 1 for sell
+        """
+        sma1 = candle['sma_1']
+        sma2 = candle['sma_2']
+        sma3 = candle['sma_3']
+        price_close = candle['close']
+        price_open = candle['open']
         
-    #     if direction == 0:  # Buy
-    #         return price_open > sma1 
-    #     else:  # Sell
-    #         return sma1 < sma3 or price < sma2
+        if direction == 0:  # Buy
+            return sma1 > sma2 
+        else:  # Sell
+            return sma1 < sma2 
     
     def get_market_status(self, symbol: str) -> str:
         """Get current market status for a symbol"""

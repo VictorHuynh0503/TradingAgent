@@ -67,11 +67,25 @@ class MT5Core:
         except Exception as e:
             print(f"Error getting data for {symbol}: {e}")
             return None
-    
+    def get_price_data_4h(self, symbol: str, timeframe: int = mt5.TIMEFRAME_H4, count: int = 200) -> Optional[pd.DataFrame]:
+        """Get OHLC data for a symbol"""
+        if not self.initialize():
+            return None
+            
+        try:
+            rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, count)
+            if rates is None:
+                return None
+            
+            df = pd.DataFrame(rates)
+            df['time'] = pd.to_datetime(df['time'], unit='s')
+            return df
+        except Exception as e:
+            print(f"Error getting data for {symbol}: {e}")
+            return None    
     def get_enhanced_price_data(self, symbol: str, timeframe: int = mt5.TIMEFRAME_M5, 
                                count: int = 3000, sma_periods: List[int] = [432, 1200, 2400]) -> Optional[pd.DataFrame]:
         """Get price data with SMA indicators
-        
         Args:
             symbol: Trading symbol
             timeframe: MT5 timeframe constant
@@ -91,7 +105,7 @@ class MT5Core:
         
         return df
     
-    def calculate_atr(self, df: pd.DataFrame, period: int = 7) -> Optional[float]:
+    def calculate_atr(self, df: pd.DataFrame, period: int = 14) -> Optional[float]:
         """Calculate Average True Range"""
         if df is None or len(df) < period + 1:
             return None
@@ -104,7 +118,17 @@ class MT5Core:
         df_copy['atr'] = df_copy['true_range'].rolling(window=period).mean()
         
         return df_copy['atr'].iloc[-1]
-  
+
+    def calculate_atrs(self, df: pd.DataFrame, period: int = 14):
+        df_copy = df.copy()
+        # Calculate H4 ATR for each candle
+        df_copy['high_low'] = df_copy['high'] - df_copy['low']
+        df_copy['high_close_prev'] = abs(df_copy['high'] - df_copy['close'].shift(1))
+        df_copy['low_close_prev'] = abs(df_copy['low'] - df_copy['close'].shift(1))
+        df_copy['true_range'] = df_copy[['high_low', 'high_close_prev', 'low_close_prev']].max(axis=1)
+        df_copy['atr_h4'] = df_copy['true_range'].rolling(window=self.atr_period).mean()
+
+        
     def get_account_info(self) -> Optional[Dict[str, float]]:
         """Get account information"""
         if not self.initialize():

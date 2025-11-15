@@ -32,7 +32,7 @@ python main.py SYMBOL [OPTIONS]
     'time': datetime,           # Signal timestamp
     'entry_price': float,       # Entry price
     'signal_candle_open': float,# Signal candle open price
-    'candle_range': float,      # Candle high-low range
+    'candle_range': float,      # Candle close-open range
     'atr': float,               # Current ATR value
     'atr_ratio': float,         # candle_range / atr
     'sma_values': list,         # [sma_1, sma_2, sma_3]

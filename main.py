@@ -35,7 +35,7 @@ def main():
                        help='ATR calculation period')
     parser.add_argument('--atr-min', type=float, default=1.75,
                        help='Minimum ATR multiplier for entry signal')
-    parser.add_argument('--atr-max', type=float, default=5.0,
+    parser.add_argument('--atr-max', type=float, default=4.0,
                        help='Maximum ATR multiplier for entry signal')
     parser.add_argument('--atr-sl', type=float, default=2.5,
                        help='ATR multiplier for stop loss distance')
@@ -43,13 +43,13 @@ def main():
                        help='Maximum SMA distance in standard deviations')
     
     # Take profit parameters
-    parser.add_argument('--tp1-mult', type=float, default=1.2,
+    parser.add_argument('--tp1-mult', type=float, default=3.0,
                        help='TP1 candle range multiplier')
-    parser.add_argument('--tp2-mult', type=float, default=2.0,
+    parser.add_argument('--tp2-mult', type=float, default=8.0,
                        help='TP2 candle range multiplier')
-    parser.add_argument('--tp3-mult', type=float, default=4.0,
+    parser.add_argument('--tp3-mult', type=float, default=12.0,
                        help='TP3 candle range multiplier')
-    parser.add_argument('--tp4-mult', type=float, default=8.0,
+    parser.add_argument('--tp4-mult', type=float, default=20.0,
                        help='TP4 candle range multiplier')    
     args = parser.parse_args()
     
