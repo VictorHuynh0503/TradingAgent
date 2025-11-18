@@ -6,7 +6,10 @@ Single responsibility: MT5 data and trading operations
 
 import MetaTrader5 as mt5
 import pandas as pd
+import logging
 from typing import Optional, List, Dict, Any
+
+logger = logging.getLogger(__name__)
 
 class MT5Core:
     """Core MetaTrader 5 interface with optimized operations"""
@@ -20,9 +23,9 @@ class MT5Core:
         if not self.initialized:
             if mt5.initialize():
                 self.initialized = True
-                print("✅ MT5 initialized successfully")
+                logger.info("MT5 initialized successfully")
             else:
-                print("❌ MT5 initialization failed")
+                logger.error("MT5 initialization failed")
                 return False
         return True
     
@@ -31,7 +34,7 @@ class MT5Core:
         if self.initialized:
             mt5.shutdown()
             self.initialized = False
-            print("MT5 connection closed")
+            logger.info("MT5 connection closed")
     
     def get_symbol_info(self, symbol: str) -> Optional[Any]:
         """Get symbol information with caching"""
@@ -65,7 +68,7 @@ class MT5Core:
             df['time'] = pd.to_datetime(df['time'], unit='s')
             return df
         except Exception as e:
-            print(f"Error getting data for {symbol}: {e}")
+            logger.error(f"Error getting data for {symbol}: {e}", exc_info=True)
             return None
     def get_price_data_4h(self, symbol: str, timeframe: int = mt5.TIMEFRAME_H4, count: int = 200) -> Optional[pd.DataFrame]:
         """Get OHLC data for a symbol"""
@@ -81,7 +84,7 @@ class MT5Core:
             df['time'] = pd.to_datetime(df['time'], unit='s')
             return df
         except Exception as e:
-            print(f"Error getting data for {symbol}: {e}")
+            logger.error(f"Error getting data for {symbol}: {e}", exc_info=True)
             return None    
     def get_enhanced_price_data(self, symbol: str, timeframe: int = mt5.TIMEFRAME_M5, 
                                count: int = 3000, sma_periods: List[int] = [432, 1200, 2400]) -> Optional[pd.DataFrame]:
@@ -153,9 +156,9 @@ class MT5Core:
             
             lot_size = round(risk_amount / price_diff, 2)
             return lot_size
-            
+
         except Exception as e:
-            print(f"Error calculating lot size: {e}")
+            logger.error(f"Error calculating lot size: {e}", exc_info=True)
             return 0.0
     
     def send_order(self, symbol: str, order_type: int, volume: float, **kwargs) -> Optional[Any]:
@@ -201,11 +204,11 @@ class MT5Core:
             
             result = mt5.order_send(request)
             if result and result.retcode == mt5.TRADE_RETCODE_DONE:
-                print(f"Modified position {ticket}")
+                logger.info(f"Modified position {ticket}")
                 return True
             return False
         except Exception as e:
-            print(f"Error modifying position: {e}")
+            logger.error(f"Error modifying position: {e}", exc_info=True)
             return False
     
     def close_position(self, ticket: int, symbol: str, volume: float) -> bool:
@@ -242,9 +245,9 @@ class MT5Core:
             
             result = mt5.order_send(request)
             return result and result.retcode == mt5.TRADE_RETCODE_DONE
-            
+
         except Exception as e:
-            print(f"Error closing position: {e}")
+            logger.error(f"Error closing position: {e}", exc_info=True)
             return False
     
     def get_positions(self, symbol: Optional[str] = None) -> List[Any]:

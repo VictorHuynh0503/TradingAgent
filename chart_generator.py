@@ -3,9 +3,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import os
+import logging
 from typing import List
 from mt5_core import MT5Core
 from telegram_bot import TelegramBot
+
+logger = logging.getLogger(__name__)
 
 class ChartGenerator:
     def __init__(self, mt5_core: MT5Core, telegram_bot: TelegramBot):
@@ -25,7 +28,7 @@ class ChartGenerator:
             last_3m = df.iloc[-540:] if len(df) > 540 else df
             return last_3m['dist'].dropna()
         except Exception as e:
-            print(f"Error calculating SMA{sma_period} distances for {symbol}: {e}")
+            logger.error(f"Error calculating SMA{sma_period} distances for {symbol}: {e}", exc_info=True)
             return None
     
     def _plot_distance_histogram(self, distances, current_dist, symbol: str, sma_period: int, save_path: str):
@@ -107,7 +110,7 @@ class ChartGenerator:
                 img_path = f"{symbol}_sma9_hist.png"
                 
                 self._plot_distance_histogram(dists, current_dist, symbol, 9, img_path)
-                print(f"Generated SMA9 distance chart for {symbol}")
+                logger.info(f"Generated SMA9 distance chart for {symbol}")
                 # Send chart
                 self.telegram_bot.send_photo(img_path, f"{caption}\n{symbol}")
                 

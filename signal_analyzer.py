@@ -5,10 +5,13 @@ Single responsibility: Market signal detection and analysis
 """
 
 import pandas as pd
+import logging
 from typing import Optional, Dict, Any
 from mt5_core import MT5Core
 import numpy as np
 import math
+
+logger = logging.getLogger(__name__)
 
 class SignalAnalyzer:
     """Analyzes market data for trading signals with configurable parameters"""
@@ -85,9 +88,9 @@ class SignalAnalyzer:
         
         # ATR is reducing if slope percentage is below threshold (negative)
         atr_reducing = 1 if slope_percentage < self.atr_h4_slope_threshold else 0
-        
-        print(f"H4 ATR values (last 5 completed): {atr_values}")
-        print(f"ATR trend slope: {slope:.2f}, Slope %: {slope_percentage:.2f}%, ATR reducing: {atr_reducing}")
+
+        logger.debug(f"H4 ATR values (last 5 completed): {atr_values}")
+        logger.debug(f"ATR trend slope: {slope:.2f}, Slope %: {slope_percentage:.2f}%, ATR reducing: {atr_reducing}")
         
         if df is None or len(df) < self.atr_period + 2:
             return None
@@ -132,10 +135,10 @@ class SignalAnalyzer:
         ma_distance_ratio = 0 if std_dist_sma1 == 0 else abs((current_distance + candle_range) / std_dist_sma1)
         
         # Debug logging
-        print(f"Candle time: {candle_time}")
-        print(f"Candle range: {candle_range:.5f}, ATR: {atr:.5f}, Ratio: {candle_range/atr:.2f}x")
-        print(f"SMA distance ratio: {ma_distance_ratio:.2f} (std: {std_dist_sma1:.5f})")
-        print('=' * 50)
+        logger.debug(f"Candle time: {candle_time}")
+        logger.debug(f"Candle range: {candle_range:.5f}, ATR: {atr:.5f}, Ratio: {candle_range/atr:.2f}x")
+        logger.debug(f"SMA distance ratio: {ma_distance_ratio:.2f} (std: {std_dist_sma1:.5f})")
+        logger.debug('=' * 50)
 
         # Check ATR condition
         atr_ratio = candle_range / atr
@@ -148,7 +151,7 @@ class SignalAnalyzer:
 
         #Check ATR slope condition
         if not atr_reducing:
-            print(f"ATR consolidation is not met: {atr_values}")
+            logger.debug(f"ATR consolidation is not met: {atr_values}")
             return None
         
         # Determine direction: 0 = buy (long), 1 = sell (short)

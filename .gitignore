@@ -18,3 +18,7 @@ config.py
 # Cache
 _pycache_/
 .cache/
+
+# Logs
+logs/
+*.log
