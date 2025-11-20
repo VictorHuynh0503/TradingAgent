@@ -5,10 +5,44 @@ Single responsibility: Market signal detection and analysis
 """
 
 import pandas as pd
+import logging
 from typing import Optional, Dict, Any
 from mt5_core import MT5Core
 import numpy as np
 import math
+
+logger = logging.getLogger(__name__)
+
+import numpy as np
+
+
+def calculate_lsr_slope(prices_series, period):
+    """
+    Calculate least squares regression slope using NumPy
+    prices_series: numpy array or pandas series of close prices
+    period: lookback period
+    Returns: slope value
+    """
+    # Get last 'period' prices
+    y = prices_series[-period:]
+    
+    # Create x values: 0, 1, 2, ..., period-1
+    x = np.arange(period)
+    
+    # Calculate means
+    x_mean = np.mean(x)
+    y_mean = np.mean(y)
+    
+    # Calculate slope using vectorized operations
+    # slope = Σ((x - x_mean) * (y - y_mean)) / Σ((x - x_mean)²)
+    numerator = np.sum((x - x_mean) * (y - y_mean))
+    denominator = np.sum((x - x_mean) ** 2)
+    
+    if denominator == 0:
+        return 0.0
+    
+    slope = numerator / denominator
+    return slope
 
 class SignalAnalyzer:
     """Analyzes market data for trading signals with configurable parameters"""
@@ -79,15 +113,15 @@ class SignalAnalyzer:
         slope, intercept = np.polyfit(x, atr_values, 1)
         
         # Normalize slope by average ATR to get percentage change
-        avg_atr = np.mean(atr_values)
+        # avg_atr = np.mean(atr_values)
         
-        slope_percentage = (slope / avg_atr) * 100 if avg_atr != 0 else 0
+        # slope_percentage = (slope / avg_atr) * 100 if avg_atr != 0 else 0
         
-        # ATR is reducing if slope percentage is below threshold (negative)
-        atr_reducing = 1 if slope_percentage < self.atr_h4_slope_threshold else 0
-        
-        print(f"H4 ATR values (last 5 completed): {atr_values}")
-        print(f"ATR trend slope: {slope:.2f}, Slope %: {slope_percentage:.2f}%, ATR reducing: {atr_reducing}")
+        # # ATR is reducing if slope percentage is below threshold (negative)
+        # atr_reducing = 1 if slope_percentage < self.atr_h4_slope_threshold else 0
+
+        # logger.info(f"H4 ATR values (last 5 completed): {atr_values}")
+        # logger.info(f"ATR trend slope: {slope:.2f}, Slope %: {slope_percentage:.2f}%, ATR reducing: {atr_reducing}")
         
         if df is None or len(df) < self.atr_period + 2:
             return None
@@ -132,10 +166,10 @@ class SignalAnalyzer:
         ma_distance_ratio = 0 if std_dist_sma1 == 0 else abs((current_distance + candle_range) / std_dist_sma1)
         
         # Debug logging
-        print(f"Candle time: {candle_time}")
-        print(f"Candle range: {candle_range:.5f}, ATR: {atr:.5f}, Ratio: {candle_range/atr:.2f}x")
-        print(f"SMA distance ratio: {ma_distance_ratio:.2f} (std: {std_dist_sma1:.5f})")
-        print('=' * 50)
+        logger.info(f"Candle time: {candle_time}")
+        logger.info(f"Candle range: {candle_range:.5f}, ATR: {atr:.5f}, Ratio: {candle_range/atr:.2f}x")
+        logger.info(f"SMA distance ratio: {ma_distance_ratio:.2f} (std: {std_dist_sma1:.5f})")
+        logger.info('=' * 50)
 
         # Check ATR condition
         atr_ratio = candle_range / atr
@@ -147,9 +181,9 @@ class SignalAnalyzer:
             return None
 
         #Check ATR slope condition
-        if not atr_reducing:
-            print(f"ATR consolidation is not met: {atr_values}")
-            return None
+        # if not atr_reducing:
+        #     logger.info(f"ATR consolidation is not met: {atr_values}")
+        #     return None
         
         # Determine direction: 0 = buy (long), 1 = sell (short)
         direction = 0 if current_candle['close'] > current_candle['open'] else 1

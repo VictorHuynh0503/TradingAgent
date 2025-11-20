@@ -8,7 +8,10 @@ import requests
 import threading
 import time
 import os
+import logging
 from typing import Optional, List, Callable, Dict, Any
+
+logger = logging.getLogger(__name__)
 
 class TelegramBot:
     def __init__(self, bot_token: str, chat_id: str):
@@ -43,7 +46,7 @@ class TelegramBot:
             r = requests.get(url, params=params)
             return r.json()
         except Exception as e:
-            print(f"Error sending message: {e}")
+            logger.error(f"Error sending message: {e}", exc_info=True)
             return None
     
     def send_photo(self, photo_path: str, caption: str = "") -> bool:
@@ -56,7 +59,7 @@ class TelegramBot:
                 response = requests.post(url, files=files, data=data)
                 return response.status_code == 200
         except Exception as e:
-            print(f"Error sending photo: {e}")
+            logger.error(f"Error sending photo: {e}", exc_info=True)
             return False
     
     def get_updates(self) -> Optional[Dict]:
@@ -71,7 +74,7 @@ class TelegramBot:
             r = requests.get(url, params=params)
             return r.json()
         except Exception as e:
-            print(f"Error getting updates: {e}")
+            logger.error(f"Error getting updates: {e}", exc_info=True)
             return None
     
     def process_message(self, message: Dict):
@@ -112,12 +115,12 @@ class TelegramBot:
             self.listening = True
             self.listen_thread = threading.Thread(target=self._listen_loop, daemon=True)
             self.listen_thread.start()
-            print("📱 Telegram bot started listening...")
+            logger.info("Telegram bot started listening...")
     
     def stop_listening(self):
         """Stop listening for messages"""
         self.listening = False
-        print("📱 Telegram bot stopped listening...")
+        logger.info("Telegram bot stopped listening...")
     
     def _listen_loop(self):
         """Main listening loop"""
@@ -131,7 +134,7 @@ class TelegramBot:
                             self.process_message(update['message'])
                 
                 time.sleep(1)
-                
+
             except Exception as e:
-                print(f"Error in listen loop: {e}")
+                logger.error(f"Error in listen loop: {e}", exc_info=True)
                 time.sleep(5)

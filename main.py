@@ -7,12 +7,19 @@ Single responsibility: Application bootstrap and configuration
 import os
 import sys
 import argparse
+import logging
 from dotenv import load_dotenv
+from logging_config import setup_logging
 from telegram_bot import TelegramBot
 from live_trading_bot import LiveTradingBot
 
 # Load environment variables
 load_dotenv()
+
+# Setup logging
+setup_logging(logfile=os.getenv("LOG_FILE", "logs/trading.log"))
+logger = logging.getLogger(__name__)
+
 # Get Telegram credentials
 bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
 chat_id = os.environ.get('TELEGRAM_CHAT_ID')
@@ -56,28 +63,27 @@ def main():
     
     
     if not bot_token or not chat_id:
-        print("❌ Missing Telegram credentials. Please set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env file")
+        logger.error("Missing Telegram credentials. Please set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env file")
         sys.exit(1)
     
     # Display configuration
-    print("=" * 60)
-    print("🚀 MT5 LIVE TRADING SYSTEM")
-    print("=" * 60)
-    print(f"\n📊 Trading Configuration:")
-    print(f"  Symbol: {args.symbol}")
-    print(f"  Risk per Trade: ${args.risk:.2f}")
-    print(f"\n📈 Signal Parameters:")
-    print(f"  ATR Period: {args.atr_period}")
-    print(f"  ATR Entry Range: {args.atr_min}x - {args.atr_max}x")
-    print(f"  ATR Stop Loss: {args.atr_sl}x")
-    print(f"  Max SMA Distance: {args.max_sma_std} std")
-    print(f"\n🎯 Take Profit Multipliers:")
-    print(f"  TP1: {args.tp1_mult}x candle range")
-    print(f"  TP2: {args.tp2_mult}x candle range")
-    print(f"  TP3: {args.tp3_mult}x candle range")
-    print(f"  TP4: {args.tp4_mult}x candle range")
-    print("=" * 60)
-    print()
+    logger.info("=" * 60)
+    logger.info("MT5 LIVE TRADING SYSTEM")
+    logger.info("=" * 60)
+    logger.info(f"Trading Configuration:")
+    logger.info(f"  Symbol: {args.symbol}")
+    logger.info(f"  Risk per Trade: ${args.risk:.2f}")
+    logger.info(f"Signal Parameters:")
+    logger.info(f"  ATR Period: {args.atr_period}")
+    logger.info(f"  ATR Entry Range: {args.atr_min}x - {args.atr_max}x")
+    logger.info(f"  ATR Stop Loss: {args.atr_sl}x")
+    logger.info(f"  Max SMA Distance: {args.max_sma_std} std")
+    logger.info(f"Take Profit Multipliers:")
+    logger.info(f"  TP1: {args.tp1_mult}x candle range")
+    logger.info(f"  TP2: {args.tp2_mult}x candle range")
+    logger.info(f"  TP3: {args.tp3_mult}x candle range")
+    logger.info(f"  TP4: {args.tp4_mult}x candle range")
+    logger.info("=" * 60)
     
     # Initialize Telegram bot
     telegram_bot = TelegramBot(bot_token, chat_id)
@@ -102,10 +108,10 @@ def main():
         )
         bot.run()
     except KeyboardInterrupt:
-        print("\n🛑 Bot stopped by user")
+        logger.info("Bot stopped by user")
         sys.exit(0)
     except Exception as e:
-        print(f"\n❌ Failed to start trading bot: {e}")
+        logger.error(f"Failed to start trading bot: {e}", exc_info=True)
         sys.exit(1)
 
 if __name__ == "__main__":

@@ -5,11 +5,14 @@ Single responsibility: Live trading execution and management
 """
 
 import time
+import logging
 from typing import Dict, Any, Optional
 from mt5_core import MT5Core
 from signal_analyzer import SignalAnalyzer
 from telegram_bot import TelegramBot
 from chart_generator import ChartGenerator
+
+logger = logging.getLogger(__name__)
 
 class LiveTradingBot:
     """Main trading bot with configurable risk management"""
@@ -49,8 +52,8 @@ class LiveTradingBot:
         # Validate symbol
         if not self.mt5_core.get_symbol_info(symbol):
             raise ValueError(f"Symbol {symbol} not found or not available")
-        
-        print(f"✅ Live Trading Bot initialized for {symbol}")
+
+        logger.info(f"Live Trading Bot initialized for {symbol}")
     
     def _setup_telegram_commands(self):
         """Setup trading-specific Telegram commands"""
@@ -231,10 +234,10 @@ class LiveTradingBot:
                 return False
                 
         except Exception as e:
-            error_msg = f"❌ Error opening trade: {e}"
-            print(error_msg)
+            error_msg = f"Error opening trade: {e}"
+            logger.error(error_msg, exc_info=True)
             if self.telegram_bot:
-                self.telegram_bot.send_message(error_msg)
+                self.telegram_bot.send_message(f"❌ {error_msg}")
             return False
     
     def _send_trade_notification(self, ticket: int, entry: float, lot_size: float,
@@ -350,9 +353,9 @@ class LiveTradingBot:
                     msg += f"Direction: {direction_text}\n"
                     msg += f"Trade closed at Stop Loss"
                     self.telegram_bot.send_message(msg)
-            
+
         except Exception as e:
-            print(f"Error handling SL hit: {e}")
+            logger.error(f"Error handling SL hit: {e}", exc_info=True)
     
     def _handle_tp_hit(self, ticket: int, trade_info: Dict[str, Any], current_price: float, tp_level: int):
         """Handle take profit hit
@@ -420,11 +423,11 @@ class LiveTradingBot:
                     self.telegram_bot.send_message(msg)
 
         except Exception as e:
-            print(f"Error handling TP{tp_level}: {e}")
+            logger.error(f"Error handling TP{tp_level}: {e}", exc_info=True)
     
     def run(self):
         """Main trading loop"""
-        print(f"🚀 Starting live trading bot for {self.symbol}...")
+        logger.info(f"Starting live trading bot for {self.symbol}...")
         
         if self.telegram_bot:
             self.telegram_bot.start_listening()
@@ -445,7 +448,7 @@ class LiveTradingBot:
                 if signal:
                     if self.telegram_bot:
                         self.telegram_bot.send_message(f"📊 Signal detected: {signal['direction']} at {signal['entry_price']}")
-                    print(f"Signal detected: {signal}")
+                    logger.info(f"Signal detected: {signal}")
                     self.execute_trade(signal)
                 
                 # Monitor active trades
@@ -455,10 +458,10 @@ class LiveTradingBot:
                 time.sleep(60)  # Check every 1 minute
                 
         except KeyboardInterrupt:
-            print("Bot stopped by user")
+            logger.info("Bot stopped by user")
             self.running = False
         except Exception as e:
-            print(f"Unexpected error: {e}")
+            logger.error(f"Unexpected error: {e}", exc_info=True)
             if self.telegram_bot:
                 self.telegram_bot.send_message(f"❌ Bot error: {e}")
         finally:
@@ -471,4 +474,4 @@ class LiveTradingBot:
             self.telegram_bot.stop_listening()
             self.telegram_bot.send_message("🛑 Trading bot stopped")
         self.mt5_core.shutdown()
-        print("🛑 Bot cleanup completed")
+        logger.info("Bot cleanup completed")
