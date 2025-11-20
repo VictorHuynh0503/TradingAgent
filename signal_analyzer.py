@@ -87,41 +87,28 @@ class SignalAnalyzer:
                 'sma_distance_std': float
             }
         """
-        df = self.mt5_core.get_enhanced_price_data(symbol, count=28800)
-        df_4h = self.mt5_core.get_price_data_4h(symbol, count=40)
+        df_5M = self.mt5_core.get_price_data(symbol, count=28800)
+        df = self.mt5_core.get_enhanced_price_data(df_5M)
+        df_4h_raw = self.mt5_core.get_price_data_4h(symbol, count=40)
+        df_4h = self.mt5_core.get_enhanced_price_data(df_4h_raw)
         # Calculate ATR of the H4 dataframe
         if df_4h is None or len(df_4h) < self.atr_period + 1:
             return None
         
-        # Calculate H4 ATR for each candle
-        df_4h['high_low'] = df_4h['high'] - df_4h['low']
-        df_4h['high_close_prev'] = abs(df_4h['high'] - df_4h['close'].shift(1))
-        df_4h['low_close_prev'] = abs(df_4h['low'] - df_4h['close'].shift(1))
-        df_4h['true_range'] = df_4h[['high_low', 'high_close_prev', 'low_close_prev']].max(axis=1)
-        df_4h['atr_h4'] = df_4h['true_range'].rolling(window=self.atr_period).mean()
-        
-        # Get last 5 completed candles (excluding the very last one)
-        # If we have 7 candles: indices 0,1,2,3,4,5,6
-        # We want: 1,2,3,4,5 (excluding index 0 as oldest and index 6 as current incomplete)
-        if len(df_4h) < 7:
+        if len(df_4h) < 36:
             return None
         
-        atr_values = df_4h['atr_h4'].iloc[-6:-1].values  # Last 5 completed candles
+        atr_values = df_4h['atr'].iloc[-6:-1].values  # Last 5 completed candles
         
         # Calculate linear regression to determine trend
-        x = np.arange(len(atr_values))
-        slope, intercept = np.polyfit(x, atr_values, 1)
+        # x = np.arange(len(atr_values))
+        atr_slope = calculate_lsr_slope(atr_values,5)
         
         # Normalize slope by average ATR to get percentage change
-        # avg_atr = np.mean(atr_values)
-        
-        # slope_percentage = (slope / avg_atr) * 100 if avg_atr != 0 else 0
-        
+        avg_atr = np.mean(atr_values)
+        slope_percentage = (atr_slope / avg_atr) * 100 if avg_atr != 0 else 0
         # # ATR is reducing if slope percentage is below threshold (negative)
-        # atr_reducing = 1 if slope_percentage < self.atr_h4_slope_threshold else 0
-
-        # logger.info(f"H4 ATR values (last 5 completed): {atr_values}")
-        # logger.info(f"ATR trend slope: {slope:.2f}, Slope %: {slope_percentage:.2f}%, ATR reducing: {atr_reducing}")
+        atr_reducing = 1 if slope_percentage < self.atr_h4_slope_threshold else 0
         
         if df is None or len(df) < self.atr_period + 2:
             return None
@@ -164,11 +151,17 @@ class SignalAnalyzer:
         std_dist_sma1 = distances_sma1.std()
         current_distance = current_candle['distance_vs_sma1']
         ma_distance_ratio = 0 if std_dist_sma1 == 0 else abs((current_distance + candle_range) / std_dist_sma1)
+        # Calculate slope for short and long period of 9 and 36 period on 4H
+        short_slope = calculate_lsr_slope(df_4h['close'],9)
+        long_slope = calculate_lsr_slope(df_4h['close'],36)
         
         # Debug logging
         logger.info(f"Candle time: {candle_time}")
         logger.info(f"Candle range: {candle_range:.5f}, ATR: {atr:.5f}, Ratio: {candle_range/atr:.2f}x")
         logger.info(f"SMA distance ratio: {ma_distance_ratio:.2f} (std: {std_dist_sma1:.5f})")
+        logger.info(f"H4 ATR values (last 5 completed): {atr_values}")
+        logger.info(f"ATR trend slope: {atr_slope:.2f}, Slope %: {slope_percentage:.2f}%, ATR reducing: {atr_reducing}")
+        logger.info(f"Short slope: {short_slope:.2f}, long slope: {long_slope:.2f}")
         logger.info('=' * 50)
 
         # Check ATR condition
@@ -181,12 +174,19 @@ class SignalAnalyzer:
             return None
 
         #Check ATR slope condition
-        # if not atr_reducing:
-        #     logger.info(f"ATR consolidation is not met: {atr_values}")
-        #     return None
+        if not atr_reducing:
+            logger.info(f"ATR consolidation is not met: {atr_values}")
+            return None
         
         # Determine direction: 0 = buy (long), 1 = sell (short)
         direction = 0 if current_candle['close'] > current_candle['open'] else 1
+        # Check slope condition
+        if direction == 0 and short_slope <= long_slope:
+            logger.info('slope condition not met')
+            return None
+        if direction == 1 and short_slope>= long_slope:
+            logger.info('slope condition not met')
+            return None
         
         # Check SMA for long/short condition
         if direction == 0 \
@@ -234,7 +234,8 @@ class SignalAnalyzer:
     
     def get_market_status(self, symbol: str) -> str:
         """Get current market status for a symbol"""
-        df = self.mt5_core.get_enhanced_price_data(symbol, count=3000)
+        df_price = self.mt5_core.get_price_data(symbol, count=3000)
+        df = self.mt5_core.get_enhanced_price_data(df_price)
         if df is None:
             return f"❌ No data available for {symbol}"
         

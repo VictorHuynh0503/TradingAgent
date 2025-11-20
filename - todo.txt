@@ -1,9 +1,7 @@
 - todo:
- logging to Redis
- Migrate to ubuntu OS
- increase refresh rate
+
  Modify the Signal: 
- -
+ - fix backtest to use same as signal analyzer
  - price go too fast in your favor (80% of tp1 in under 3 bars 5M charts), consider close early
  - regime already over 60 bars on long term charts (4h) stop following trend
  - replace current ema checking condition with least squared line for short term slope vs long term slope, set a threshold for the short term slope (need backtest)

@@ -86,16 +86,8 @@ class MT5Core:
         except Exception as e:
             logger.error(f"Error getting data for {symbol}: {e}", exc_info=True)
             return None    
-    def get_enhanced_price_data(self, symbol: str, timeframe: int = mt5.TIMEFRAME_M5, 
-                               count: int = 3000, sma_periods: List[int] = [432, 1200, 2400]) -> Optional[pd.DataFrame]:
-        """Get price data with SMA indicators
-        Args:
-            symbol: Trading symbol
-            timeframe: MT5 timeframe constant
-            count: Number of candles to retrieve
-            sma_periods: List of SMA periods (default: 4H equivalents on 5M: [432, 1200, 2400])
-        """
-        df = self.get_price_data(symbol, timeframe, count)
+    def get_enhanced_price_data(self, df: pd.DataFrame, sma_periods: List[int] = [432, 864, 1728]) -> Optional[pd.DataFrame]:
+
         if df is None:
             return None
         
@@ -105,6 +97,7 @@ class MT5Core:
         
         # Calculate distance vs first SMA
         df['distance_vs_sma1'] = df['close'] - df['sma_1']
+        df = self.calculate_atrs(df)
         
         return df
     
@@ -122,14 +115,34 @@ class MT5Core:
         
         return df_copy['atr'].iloc[-1]
 
-    def calculate_atrs(self, df: pd.DataFrame, period: int = 14):
+    def calculate_atrs(self, df: pd.DataFrame, period: int = 14) -> pd.DataFrame:
+        """
+        Calculate ATR for the given dataframe
+        
+        Parameters:
+            df: DataFrame with 'high', 'low', 'close' columns
+            period: ATR period (default 14)
+        
+        Returns:
+            DataFrame with original data plus 'atr' column
+        """
         df_copy = df.copy()
-        # Calculate H4 ATR for each candle
+        
+        # Calculate true range components
         df_copy['high_low'] = df_copy['high'] - df_copy['low']
         df_copy['high_close_prev'] = abs(df_copy['high'] - df_copy['close'].shift(1))
         df_copy['low_close_prev'] = abs(df_copy['low'] - df_copy['close'].shift(1))
+        
+        # True range is the maximum of the three
         df_copy['true_range'] = df_copy[['high_low', 'high_close_prev', 'low_close_prev']].max(axis=1)
-        df_copy['atr_h4'] = df_copy['true_range'].rolling(window=self.atr_period).mean()
+        
+        # Calculate ATR as rolling mean of true range
+        df_copy['atr'] = df_copy['true_range'].rolling(window=period).mean()
+        
+        # Drop intermediate calculation columns
+        df_copy.drop(columns=['high_low', 'high_close_prev', 'low_close_prev', 'true_range'], inplace=True)
+        
+        return df_copy
 
         
     def get_account_info(self) -> Optional[Dict[str, float]]:
