@@ -29,7 +29,6 @@ if [ ! -f ".env" ]; then
   echo "Please create .env file with required credentials:"
   echo "  TELEGRAM_BOT_TOKEN=your_token"
   echo "  TELEGRAM_CHAT_ID=your_chat_id"
-  echo "  REDIS_URL=redis://127.0.0.1:6379/0 (optional)"
   echo "  LOG_FILE=logs/trading.log (optional)"
   exit 1
 fi

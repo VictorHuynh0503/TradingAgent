@@ -17,10 +17,7 @@ from live_trading_bot import LiveTradingBot
 load_dotenv()
 
 # Setup logging
-setup_logging(
-    redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
-    logfile=os.getenv("LOG_FILE", "logs/trading.log")
-)
+setup_logging(logfile=os.getenv("LOG_FILE", "logs/trading.log"))
 logger = logging.getLogger(__name__)
 
 # Get Telegram credentials
