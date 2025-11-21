@@ -44,7 +44,7 @@ def main():
                        help='Minimum ATR multiplier for entry signal')
     parser.add_argument('--atr-max', type=float, default=4.0,
                        help='Maximum ATR multiplier for entry signal')
-    parser.add_argument('--atr-sl', type=float, default=2.5,
+    parser.add_argument('--atr-sl', type=float, default=3,
                        help='ATR multiplier for stop loss distance')
     parser.add_argument('--max-sma-std', type=float, default=3.0,
                        help='Maximum SMA distance in standard deviations')
