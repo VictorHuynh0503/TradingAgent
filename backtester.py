@@ -162,6 +162,11 @@ class Backtester:
         # Prepare 4H data for slope calculations
         self.df_4h = self.prepare_4h_data()
 
+        #Volume condition: 1st percentile over last 3 days (866 5M bars)
+        self.df['volume_1pct_threshold'] = self.df['tick_volume'].rolling(window=866).apply(
+            lambda x: np.nanpercentile(x, 85), raw=True
+        )
+
         return self.df
 
 
@@ -311,11 +316,12 @@ class Backtester:
         i = self.atr_period + 1
         while i < len(self.df) - 1:
             row = self.df.iloc[i]
-
+            volume_threshold = row['volume_1pct_threshold']
             # Check for signal
             if (row['meets_atr_threshold'] and
-                row['distance_filter'] and
-                not pd.isna(row['atr'])):
+                # row['distance_filter'] and
+                not pd.isna(row['atr']) and
+                row['tick_volume'] > 1500):
 
                 # Determine direction: 0 = buy (long), 1 = sell (short)
                 direction = 0 if row['is_bullish'] else 1
@@ -327,9 +333,9 @@ class Backtester:
                     continue
 
                 # Check price slope condition
-                if not self.check_price_slope_condition(row['time'], direction):
-                    i += 1
-                    continue
+                # if not self.check_price_slope_condition(row['time'], direction):
+                #     i += 1
+                #     continue
 
                 # Check SMA condition: EMA condition OR SMA alignment condition
                 # (matching signal_analyzer.py lines 192-199)

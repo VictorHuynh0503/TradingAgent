@@ -17,6 +17,6 @@ pip install -r requirements.txt
 
 REM Run the application
 echo Starting application...
-python main.py BTCUSD --risk 100
+python main.py BTCUSD --risk 300
 
 pause
