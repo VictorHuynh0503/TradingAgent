@@ -98,6 +98,9 @@ class MT5Core:
         # Calculate distance vs first SMA
         df['distance_vs_sma1'] = df['close'] - df['sma_1']
         df = self.calculate_atrs(df)
+
+        #calculate moving average of volume
+        df['volume_ma'] = df['tick_volume'].rolling(window=20).mean()
         
         return df
     

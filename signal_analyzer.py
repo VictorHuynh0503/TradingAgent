@@ -211,6 +211,13 @@ class SignalAnalyzer:
         except Exception as e:
             logger.error(f"Volume Check Exception: {e}")
             return result
+        
+    def _check_volume_condition(self, candle: pd.Series) -> bool:
+        """Helper to check basic volume condition"""
+        volume_ma = candle["volume_ma"]
+        volume_threshold = 1.5 * volume_ma
+    
+        return candle['tick_volume'] >= volume_threshold
 
     def _check_sma_condition(self, candle: pd.Series, direction: int) -> bool:
         """Helper to check basic SMA alignment"""
@@ -317,12 +324,14 @@ class SignalAnalyzer:
             return None
 
         # 2. MOMENTUM (RVOL & TAKER)
-        vol_analysis = self._analyze_volume_momentum(symbol, direction)
-        logger.info(f"Volume Analysis: {vol_analysis}")
-        if vol_analysis["valid"]:
-            if not vol_analysis["is_burst"]:
-                logger.info(f"⛽ Blocked by Vol: {vol_analysis['reason']}")
-                return None
+        # vol_analysis = self._analyze_volume_momentum(symbol, direction)
+        
+        # logger.info(f"Volume Analysis: {vol_analysis}")
+        volume_condition = self._check_volume_condition(current_candle)
+        if not volume_condition:
+            logger.info(f"⛔ Blocked: Low Volume Condition")
+            return None
+
         
         # ============================================================
         # SIGNAL CONFIRMED
@@ -343,7 +352,7 @@ class SignalAnalyzer:
             'atr_ratio': atr_ratio,
             'obi': obi,
             'wall_distance': liq_analysis['wall_distance'],
-            'rvol': vol_analysis.get('rvol', 0),
+            'rvol': current_candle['tick_volume']/current_candle['volume_ma'],
             'sma_values': [current_candle['sma_1'], current_candle['sma_2'], current_candle['sma_3']],
             'sma_distance_std': ma_distance_ratio
         }
@@ -394,9 +403,9 @@ class SignalAnalyzer:
             # We assume direction=0 (Buy) to check Ask Walls, but detailed output shows both if needed
             # For status check, we just want raw metrics, so we pass direction=0 as placeholder
             liq_data = self._analyze_orderbook_liquidity(symbol, direction=0, current_atr=atr)
-            vol_data = self._analyze_volume_momentum(symbol, direction=0)
+            # vol_data = self._analyze_volume_momentum(symbol, direction=0)
             print(f"Liquidity Data: {liq_data}")
-            print(f"Volume Data: {vol_data}")
+            # print(f"Volume Data: {vol_data}")
             # 4. FORMAT OUTPUT STRING
             symbol_info = self.mt5_core.get_symbol_info(symbol)
             digits = symbol_info.digits if symbol_info else 5
@@ -410,7 +419,7 @@ class SignalAnalyzer:
             status += f"📏 <b>ATR({self.atr_period}):</b> {atr:.{digits}f}\n"
             
             # Section B: Liquidity (Order Book)
-            if liq_data["valid"]:
+            if liq_data:
                 obi = liq_data["obi"]
                 obi_icon = "🟢" if obi > 0.1 else ("🔴" if obi < -0.1 else "⚪")
                 
@@ -422,16 +431,12 @@ class SignalAnalyzer:
                 status += f"\n💧 <b>LIQUIDITY:</b> ❌ API Error / No Data\n"
                 
             # Section C: Momentum (Volume)
-            if vol_data["valid"]:
-                rvol = vol_data.get('rvol', 0)
-                rvol_icon = "🚀" if rvol > 2.0 else ("✅" if rvol > 1.0 else "💤")
-                taker = vol_data.get('taker_buy_ratio', 0.5)
-                
+            if current_candle['volume_ma']:
                 status += f"\n⛽ <b>MOMENTUM:</b>\n"
-                status += f"   • RVOL: {rvol_icon} {rvol:.2f}x\n"
-                status += f"   • Taker Buy: {taker:.0%} ({(1-taker):.0%} Sell)\n"
+                status += f"   • RVOL: {current_candle['tick_volume']/current_candle['volume_ma']:.2f}x\n"
             else:
-                status += f"\n⛽ <b>MOMENTUM:</b> ❌ API Error\n"
+                status += f"\n⛽ <b>MOMENTUM:</b> ❌ No Data\n"
+
             
             status += f"─" * 25
             return status
