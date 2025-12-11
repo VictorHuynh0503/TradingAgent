@@ -66,7 +66,7 @@ class SignalAnalyzer:
 
         try:
             # Limit 1000 gives us enough raw data to aggregate deeply
-            params = {"symbol": symbol, "limit": 1000} 
+            params = {"symbol": symbol, "limit": 5000} 
             response = requests.get(url, params=params, timeout=2)
             
             if response.status_code != 200:
@@ -148,69 +148,69 @@ class SignalAnalyzer:
         except Exception as e:
             logger.error(f"Liquidity Check Exception: {e}")
             return result
-    def _analyze_volume_momentum(self, symbol: str, direction: int) -> Dict[str, Any]:
-        """
-        Analyzes Real Volume to check:
-        1. RVOL > 1.5 (Burst Validation)
-        2. Taker Buy Ratio (Aggression check)
-        """
-        url = "https://api.binance.com/api/v3/klines"
+    # def _analyze_volume_momentum(self, symbol: str, direction: int) -> Dict[str, Any]:
+    #     """
+    #     Analyzes Real Volume to check:
+    #     1. RVOL > 1.5 (Burst Validation)
+    #     2. Taker Buy Ratio (Aggression check)
+    #     """
+    #     url = "https://api.binance.com/api/v3/klines"
         
-        result = {
-            "valid": False, "rvol": 0.0, "taker_buy_ratio": 0.5, 
-            "is_burst": False, "reason": ""
-        }
+    #     result = {
+    #         "valid": False, "rvol": 0.0, "taker_buy_ratio": 0.5, 
+    #         "is_burst": False, "reason": ""
+    #     }
 
-        try:
-            # Fetch last 25 candles (M5 interval) for SMA-20 calculation
-            params = {"symbol": symbol, "interval": "5m", "limit": 25}
-            response = requests.get(url, params=params, timeout=2)
+    #     try:
+    #         # Fetch last 25 candles (M5 interval) for SMA-20 calculation
+    #         params = {"symbol": symbol, "interval": "5m", "limit": 25}
+    #         response = requests.get(url, params=params, timeout=2)
             
-            if response.status_code != 200:
-                logger.error(f"Binance Vol API Error: {response.status_code}")
-                return result
+    #         if response.status_code != 200:
+    #             logger.error(f"Binance Vol API Error: {response.status_code}")
+    #             return result
 
-            data = response.json()
-            # Index 5 = Total Volume, Index 9 = Taker Buy Vol
-            df_vol = pd.DataFrame(data, columns=['time', 'open', 'high', 'low', 'close', 'volume', 
-                                                 'close_time', 'q_vol', 'trades', 'taker_buy_vol', 'ig1', 'ig2'])
+    #         data = response.json()
+    #         # Index 5 = Total Volume, Index 9 = Taker Buy Vol
+    #         df_vol = pd.DataFrame(data, columns=['time', 'open', 'high', 'low', 'close', 'volume', 
+    #                                              'close_time', 'q_vol', 'trades', 'taker_buy_vol', 'ig1', 'ig2'])
             
-            df_vol['volume'] = df_vol['volume'].astype(float)
-            df_vol['taker_buy_vol'] = df_vol['taker_buy_vol'].astype(float)
+    #         df_vol['volume'] = df_vol['volume'].astype(float)
+    #         df_vol['taker_buy_vol'] = df_vol['taker_buy_vol'].astype(float)
             
-            # --- 1. RVOL ---
-            current_vol = df_vol['volume'].iloc[-1]
-            avg_vol = df_vol['volume'].iloc[-21:-1].mean()
+    #         # --- 1. RVOL ---
+    #         current_vol = df_vol['volume'].iloc[-1]
+    #         avg_vol = df_vol['volume'].iloc[-21:-1].mean()
             
-            if avg_vol == 0: return result
-            rvol = current_vol / avg_vol
-            result["rvol"] = rvol
+    #         if avg_vol == 0: return result
+    #         rvol = current_vol / avg_vol
+    #         result["rvol"] = rvol
             
-            # --- 2. TAKER DELTA ---
-            taker_buy_vol = df_vol['taker_buy_vol'].iloc[-1]
-            taker_buy_ratio = taker_buy_vol / current_vol if current_vol > 0 else 0.5
-            result["taker_buy_ratio"] = taker_buy_ratio
+    #         # --- 2. TAKER DELTA ---
+    #         taker_buy_vol = df_vol['taker_buy_vol'].iloc[-1]
+    #         taker_buy_ratio = taker_buy_vol / current_vol if current_vol > 0 else 0.5
+    #         result["taker_buy_ratio"] = taker_buy_ratio
             
-            # --- 3. DECISION ---
-            if rvol < 1.5: # Require 1.5x Volume Burst
-                result["reason"] = f"Low RVOL ({rvol:.2f})"
-                return result
+    #         # --- 3. DECISION ---
+    #         if rvol < 1.5: # Require 1.5x Volume Burst
+    #             result["reason"] = f"Low RVOL ({rvol:.2f})"
+    #             return result
                 
-            if direction == 0 and taker_buy_ratio < 0.5: # Buy needs Aggressive Buyers
-                result["reason"] = f"Buy Signal but Sellers Dominate ({1-taker_buy_ratio:.2%})"
-                return result
+    #         if direction == 0 and taker_buy_ratio < 0.5: # Buy needs Aggressive Buyers
+    #             result["reason"] = f"Buy Signal but Sellers Dominate ({1-taker_buy_ratio:.2%})"
+    #             return result
                 
-            if direction == 1 and taker_buy_ratio > 0.5: # Sell needs Aggressive Sellers
-                result["reason"] = f"Sell Signal but Buyers Dominate ({taker_buy_ratio:.2%})"
-                return result
+    #         if direction == 1 and taker_buy_ratio > 0.5: # Sell needs Aggressive Sellers
+    #             result["reason"] = f"Sell Signal but Buyers Dominate ({taker_buy_ratio:.2%})"
+    #             return result
 
-            result["valid"] = True
-            result["is_burst"] = True
-            return result
+    #         result["valid"] = True
+    #         result["is_burst"] = True
+    #         return result
             
-        except Exception as e:
-            logger.error(f"Volume Check Exception: {e}")
-            return result
+    #     except Exception as e:
+    #         logger.error(f"Volume Check Exception: {e}")
+    #         return result
         
     def _check_volume_condition(self, candle: pd.Series) -> bool:
         """Helper to check basic volume condition"""
@@ -240,7 +240,9 @@ class SignalAnalyzer:
         
         if df_4h is None or len(df_4h) < 36 or df is None or len(df) < self.atr_period + 2:
             return None
-            
+        # Logging
+        # logger.info(f"Analyzing {symbol} | M5 Candles: {len(df)} | H4 Candles: {len(df_4h)}")
+        # logger.info(f"Current M5 Price: {df['close'].iloc[-1]:.5f} | H4 Price: {df_4h['close'].iloc[-1]:.5f}")            
         # 2. CHECK H4 ATR CONSOLIDATION
         atr_values = df_4h['atr'].iloc[-6:-1].values
         atr_slope = calculate_lsr_slope(atr_values, 5)
@@ -248,7 +250,7 @@ class SignalAnalyzer:
         slope_percentage = (atr_slope / avg_atr) * 100 if avg_atr != 0 else 0
         atr_reducing = 1 if slope_percentage < self.atr_h4_slope_threshold else 0
         
-        if not atr_reducing: return None
+        # if not atr_reducing: return None
 
         # 3. CHECK H4 TREND SLOPE (Price Direction)
         h4_price_slope = calculate_lsr_slope(df_4h['close'], 20)
@@ -273,7 +275,23 @@ class SignalAnalyzer:
         std_dist_sma1 = distances_sma1.std()
         current_distance = current_candle['distance_vs_sma1']
         ma_distance_ratio = 0 if std_dist_sma1 == 0 else abs((current_distance + candle_range) / std_dist_sma1)
+        
+        direction = 0 if current_candle['close'] > current_candle['open'] else 1
 
+        # Logging all parameters
+        logger.info(f"Analyzing {symbol} | \
+                    Candle Time: {candle_time} | Direction: {direction}\
+                    ATR: {atr:.5f} | Candle Range: {candle_range:.5f} | ATR Ratio: {atr_ratio:.2f} | SMA Dist Std: {ma_distance_ratio:.2f} | H4 Trend Slope: {trend_slope_pct:.3f}%")
+        # 1. LIQUIDITY (OBI & WALLS)
+        liq_analysis = self._analyze_orderbook_liquidity(symbol, direction, atr)
+        logger.info(f"Liquidity Analysis: {liq_analysis}")
+
+        # 2. MOMENTUM (RVOL & TAKER)
+        # vol_analysis = self._analyze_volume_momentum(symbol, direction)
+        
+        # logger.info(f"Volume Analysis: {vol_analysis}")
+        volume_condition = self._check_volume_condition(current_candle)
+        logger.info(f"Relative volume: {current_candle['tick_volume']/current_candle['volume_ma']:.2f} | Volume Condition Met: {volume_condition}")
         # --- SIGNAL FILTERS ---
         
         # Filter A: ATR Size
@@ -282,7 +300,7 @@ class SignalAnalyzer:
         # Filter B: SMA Extension
         if ma_distance_ratio > self.max_sma_distance_std: return None
             
-        direction = 0 if current_candle['close'] > current_candle['open'] else 1
+        
 
         # Filter C: H4 Trend Alignment
         if direction == 0 and trend_slope_pct < -self.trend_slope_threshold:
@@ -293,20 +311,18 @@ class SignalAnalyzer:
             return None
 
         # Filter D: SMA Alignment & Volume
-        if direction == 0:
-            if not (current_candle['close'] > current_candle['sma_1'] and self._check_sma_condition(current_candle, 0)): return None
-        else:
-            if not (current_candle['close'] < current_candle['sma_1'] and self._check_sma_condition(current_candle, 1)): return None
+        # if direction == 0:
+        #     if not (current_candle['close'] > current_candle['sma_1'] and self._check_sma_condition(current_candle, 0)): return None
+        # else:
+        #     if not (current_candle['close'] < current_candle['sma_1'] and self._check_sma_condition(current_candle, 1)): return None
                 
-        if current_candle['tick_volume'] < 1500: return None
+        # if current_candle['tick_volume'] < 1500: return None
 
         # ============================================================
         # EXTERNAL VALIDATION: BINANCE ORDER BOOK & VOLUME
         # ============================================================
         
-        # 1. LIQUIDITY (OBI & WALLS)
-        liq_analysis = self._analyze_orderbook_liquidity(symbol, direction, atr)
-        logger.info(f"Liquidity Analysis: {liq_analysis}")
+        
         
         if not liq_analysis["valid"]: return None 
             
@@ -323,11 +339,6 @@ class SignalAnalyzer:
             logger.info(f"🧱 Blocked: {liq_analysis['reason']}")
             return None
 
-        # 2. MOMENTUM (RVOL & TAKER)
-        # vol_analysis = self._analyze_volume_momentum(symbol, direction)
-        
-        # logger.info(f"Volume Analysis: {vol_analysis}")
-        volume_condition = self._check_volume_condition(current_candle)
         if not volume_condition:
             logger.info(f"⛔ Blocked: Low Volume Condition")
             return None
@@ -339,7 +350,7 @@ class SignalAnalyzer:
         
         self.last_signal_times[last_signal_key] = candle_time
         
-        logger.info(f"✅ ENTRY: {symbol} | Dir: {direction} | ATR Ratio: {atr_ratio:.2f} | RVOL: {vol_analysis['rvol']:.2f}")
+        logger.info(f"✅ ENTRY: {symbol} | Dir: {direction} | ATR Ratio: {atr_ratio:.2f} ")
 
         return {
             'symbol': symbol,
