@@ -28,11 +28,11 @@ class SignalAnalyzer:
                  max_sma_distance_std: float = 3.0,
                  atr_h4_slope_threshold: float = 0.0,
                  # --- LIQUIDITY & TREND CONFIG ---
-                 obi_threshold: float = 0.20,        # Min 20% order book imbalance
-                 wall_size_multiplier: float = 5.0,  # A wall is 5x larger than avg level
-                 min_room_to_atr_ratio: float = 0.5, # Must have room equal to 0.5x ATR
+                #  obi_threshold: float = 0.20,        # Min 20% order book imbalance
+                #  wall_size_multiplier: float = 5.0,  # A wall is 5x larger than avg level
+                #  min_room_to_atr_ratio: float = 0.5, # Must have room equal to 0.5x ATR
                  trend_slope_threshold: float = 0.02, # Min H4 slope % to define a trend
-                 aggregation_interval: float = 100
+                #  aggregation_interval: float = 100
                  ):
         
         self.mt5_core = mt5_core
@@ -43,12 +43,12 @@ class SignalAnalyzer:
         self.atr_h4_slope_threshold = atr_h4_slope_threshold
         self.last_signal_times = {}
         
-        # New Parameters
-        self.obi_threshold = obi_threshold
-        self.wall_size_multiplier = wall_size_multiplier
-        self.min_room_to_atr_ratio = min_room_to_atr_ratio
+        # # New Parameters
+        # self.obi_threshold = obi_threshold
+        # self.wall_size_multiplier = wall_size_multiplier
+        # self.min_room_to_atr_ratio = min_room_to_atr_ratio
         self.trend_slope_threshold = trend_slope_threshold
-        self.aggregation_interval = aggregation_interval
+        # self.aggregation_interval = aggregation_interval
 
 
     def _analyze_orderbook_liquidity(self, symbol: str, direction: int, current_atr: float) -> Dict[str, Any]:
@@ -283,8 +283,8 @@ class SignalAnalyzer:
                     Candle Time: {candle_time} | Direction: {direction}\
                     ATR: {atr:.5f} | Candle Range: {candle_range:.5f} | ATR Ratio: {atr_ratio:.2f} | SMA Dist Std: {ma_distance_ratio:.2f} | H4 Trend Slope: {trend_slope_pct:.3f}%")
         # 1. LIQUIDITY (OBI & WALLS)
-        liq_analysis = self._analyze_orderbook_liquidity(symbol, direction, atr)
-        logger.info(f"Liquidity Analysis: {liq_analysis}")
+        # liq_analysis = self._analyze_orderbook_liquidity(symbol, direction, atr)
+        # logger.info(f"Liquidity Analysis: {liq_analysis}")
 
         # 2. MOMENTUM (RVOL & TAKER)
         # vol_analysis = self._analyze_volume_momentum(symbol, direction)
@@ -324,20 +324,20 @@ class SignalAnalyzer:
         
         
         
-        if not liq_analysis["valid"]: return None 
+        # if not liq_analysis["valid"]: return None 
             
         # if not liq_analysis["spread_ok"]:
         #     logger.info(f"⛔ Blocked by Liquidity: {liq_analysis['reason']}")
         #     return None
             
-        obi = liq_analysis["obi"]
-        if (direction == 0 and obi <= self.obi_threshold) or (direction == 1 and obi >= -self.obi_threshold):
-            logger.info(f"⛔ Blocked: Weak OBI ({obi:.2f})")
-            return None
+        # obi = liq_analysis["obi"]
+        # if (direction == 0 and obi <= self.obi_threshold) or (direction == 1 and obi >= -self.obi_threshold):
+        #     logger.info(f"⛔ Blocked: Weak OBI ({obi:.2f})")
+        #     return None
             
-        if not liq_analysis["has_room"]:
-            logger.info(f"🧱 Blocked: {liq_analysis['reason']}")
-            return None
+        # if not liq_analysis["has_room"]:
+        #     logger.info(f"🧱 Blocked: {liq_analysis['reason']}")
+        #     return None
 
         if not volume_condition:
             logger.info(f"⛔ Blocked: Low Volume Condition")
@@ -361,8 +361,8 @@ class SignalAnalyzer:
             'candle_range': candle_range,
             'atr': atr,
             'atr_ratio': atr_ratio,
-            'obi': obi,
-            'wall_distance': liq_analysis['wall_distance'],
+            # 'obi': obi,
+            # 'wall_distance': liq_analysis['wall_distance'],
             'rvol': current_candle['tick_volume']/current_candle['volume_ma'],
             'sma_values': [current_candle['sma_1'], current_candle['sma_2'], current_candle['sma_3']],
             'sma_distance_std': ma_distance_ratio
@@ -413,9 +413,9 @@ class SignalAnalyzer:
             # 3. FETCH BINANCE LIQUIDITY & VOLUME (Live Check)
             # We assume direction=0 (Buy) to check Ask Walls, but detailed output shows both if needed
             # For status check, we just want raw metrics, so we pass direction=0 as placeholder
-            liq_data = self._analyze_orderbook_liquidity(symbol, direction=0, current_atr=atr)
+            # liq_data = self._analyze_orderbook_liquidity(symbol, direction=0, current_atr=atr)
             # vol_data = self._analyze_volume_momentum(symbol, direction=0)
-            print(f"Liquidity Data: {liq_data}")
+            # print(f"Liquidity Data: {liq_data}")
             # print(f"Volume Data: {vol_data}")
             # 4. FORMAT OUTPUT STRING
             symbol_info = self.mt5_core.get_symbol_info(symbol)
@@ -430,16 +430,16 @@ class SignalAnalyzer:
             status += f"📏 <b>ATR({self.atr_period}):</b> {atr:.{digits}f}\n"
             
             # Section B: Liquidity (Order Book)
-            if liq_data:
-                obi = liq_data["obi"]
-                obi_icon = "🟢" if obi > 0.1 else ("🔴" if obi < -0.1 else "⚪")
+            # if liq_data:
+            #     obi = liq_data["obi"]
+            #     obi_icon = "🟢" if obi > 0.1 else ("🔴" if obi < -0.1 else "⚪")
                 
-                status += f"\n💧 <b>LIQUIDITY (Binance):</b>\n"
-                status += f"   • OBI Imbalance: {obi_icon} {obi:.2f} ({(obi*100):.1f}%)\n"
-                status += f"   • Wall Dist: {liq_data['wall_distance']:.2f}\n"
-                # status += f"   • Spread: {'✅ OK' if liq_data['spread_ok'] else '❌ WIDE'}\n"
-            else:
-                status += f"\n💧 <b>LIQUIDITY:</b> ❌ API Error / No Data\n"
+            #     status += f"\n💧 <b>LIQUIDITY (Binance):</b>\n"
+            #     status += f"   • OBI Imbalance: {obi_icon} {obi:.2f} ({(obi*100):.1f}%)\n"
+            #     status += f"   • Wall Dist: {liq_data['wall_distance']:.2f}\n"
+            #     # status += f"   • Spread: {'✅ OK' if liq_data['spread_ok'] else '❌ WIDE'}\n"
+            # else:
+            #     status += f"\n💧 <b>LIQUIDITY:</b> ❌ API Error / No Data\n"
                 
             # Section C: Momentum (Volume)
             if current_candle['volume_ma']:
