@@ -455,7 +455,7 @@ class LiveTradingBot:
                 self.monitor_trades()
                 
                 # Wait before next check
-                time.sleep(15)  # Check every 1 minute
+                time.sleep(60) 
                 
         except KeyboardInterrupt:
             logger.info("Bot stopped by user")
