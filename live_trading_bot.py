@@ -20,6 +20,7 @@ class LiveTradingBot:
     def __init__(self, symbol: str, risk_amount: float = 50.0, 
                  atr_multiplier_sl: float = 2.5,
                  tp_multipliers: tuple = (1.2,2,4,8),
+                 timeframe: str = "M5",
                  telegram_bot: Optional[TelegramBot] = None,
                  **signal_params):
         """
@@ -37,12 +38,14 @@ class LiveTradingBot:
         self.risk_amount = risk_amount
         self.atr_multiplier_sl = atr_multiplier_sl
         self.tp_multipliers = tp_multipliers
+        self.timeframe = timeframe
         self.running = False
         self.active_trades: Dict[int, Dict[str, Any]] = {}
         
         # Initialize core components
         self.mt5_core = MT5Core()
-        self.signal_analyzer = SignalAnalyzer(self.mt5_core, **signal_params)
+        timeframe_const = self.mt5_core.resolve_timeframe(timeframe)
+        self.signal_analyzer = SignalAnalyzer(self.mt5_core, timeframe=timeframe_const, **signal_params)
         self.telegram_bot = telegram_bot
         
         if self.telegram_bot:

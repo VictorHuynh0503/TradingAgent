@@ -71,6 +71,9 @@ python main.py XAUUSD --risk 200
 
 # With custom parameters
 python main.py BTCUSDm --risk 150 --atr-min 2.0 --atr-sl 3.5
+
+# Specify timeframe (e.g., M1, M5, M15, M30, H1, H4, D1)
+python main.py BTCUSDm --risk 150 --timeframe M15
 ```
 
 ## Stopping the Bot

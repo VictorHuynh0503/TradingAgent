@@ -13,7 +13,33 @@ logger = logging.getLogger(__name__)
 
 class MT5Core:
     """Core MetaTrader 5 interface with optimized operations"""
-    
+
+    # Mapping of timeframe strings to MT5 constants
+    # https://www.mql5.com/en/docs/python_metatrader5/mt5copyratesfrom_py#timeframe 
+    TIMEFRAME_MAP = {
+        "M1": mt5.TIMEFRAME_M1,
+        "M2": mt5.TIMEFRAME_M2,
+        "M3": mt5.TIMEFRAME_M3,
+        "M4": mt5.TIMEFRAME_M4,
+        "M5": mt5.TIMEFRAME_M5,
+        "M6": mt5.TIMEFRAME_M6,
+        "M10": mt5.TIMEFRAME_M10,
+        "M12": mt5.TIMEFRAME_M12,
+        "M15": mt5.TIMEFRAME_M15,
+        "M20": mt5.TIMEFRAME_M20,
+        "M30": mt5.TIMEFRAME_M30,
+        "H1": mt5.TIMEFRAME_H1,
+        "H2": mt5.TIMEFRAME_H2,
+        "H3": mt5.TIMEFRAME_H3,
+        "H4": mt5.TIMEFRAME_H4,
+        "H6": mt5.TIMEFRAME_H6,
+        "H8": mt5.TIMEFRAME_H8,
+        "H12": mt5.TIMEFRAME_H12,
+        "D1": mt5.TIMEFRAME_D1,
+        "W1": mt5.TIMEFRAME_D1,
+        "MN1": mt5.TIMEFRAME_D1,
+    }
+
     def __init__(self):
         self.initialized = False
         self.symbol_cache = {}
@@ -70,6 +96,13 @@ class MT5Core:
         except Exception as e:
             logger.error(f"Error getting data for {symbol}: {e}", exc_info=True)
             return None
+
+    def resolve_timeframe(self, timeframe_str: str) -> int:
+        """Convert timeframe string (e.g., 'M5') to MT5 constant; default to M5."""
+        if not timeframe_str:
+            return mt5.TIMEFRAME_M5
+        return self.TIMEFRAME_MAP.get(timeframe_str.upper(), mt5.TIMEFRAME_M5)
+    
     def get_price_data_4h(self, symbol: str, timeframe: int = mt5.TIMEFRAME_H4, count: int = 200) -> Optional[pd.DataFrame]:
         """Get OHLC data for a symbol"""
         if not self.initialize():

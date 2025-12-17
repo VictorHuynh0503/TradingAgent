@@ -58,6 +58,8 @@ def main():
                        help='TP3 candle range multiplier')
     parser.add_argument('--tp4-mult', type=float, default=20.0,
                        help='TP4 candle range multiplier')    
+    parser.add_argument('--timeframe', type=str, default='M5',
+                       help='MT5 timeframe (e.g., M1, M5, M15, M30, H1, H4, D1)')
     args = parser.parse_args()
     
     
@@ -72,6 +74,7 @@ def main():
     logger.info("=" * 60)
     logger.info(f"Trading Configuration:")
     logger.info(f"  Symbol: {args.symbol}")
+    logger.info(f"  Timeframe: {args.timeframe}")
     logger.info(f"  Risk per Trade: ${args.risk:.2f}")
     logger.info(f"Signal Parameters:")
     logger.info(f"  ATR Period: {args.atr_period}")
@@ -103,6 +106,7 @@ def main():
             risk_amount=args.risk,
             atr_multiplier_sl=args.atr_sl,
             tp_multipliers=(args.tp1_mult, args.tp2_mult, args.tp3_mult,args.tp4_mult),
+            timeframe=args.timeframe,
             telegram_bot=telegram_bot,
             **signal_params
         )

@@ -15,6 +15,7 @@ import requests
 import numpy as np
 from typing import Optional, Dict, Any
 
+import MetaTrader5 as mt5
 from mt5_core import MT5Core
 from utils import calculate_lsr_slope 
 
@@ -27,6 +28,7 @@ class SignalAnalyzer:
                  atr_multiplier_min: float = 1.75, atr_multiplier_max: float = 4,
                  max_sma_distance_std: float = 3.0,
                  atr_h4_slope_threshold: float = 0.0,
+                 timeframe: int = mt5.TIMEFRAME_M5,
                  # --- LIQUIDITY & TREND CONFIG ---
                 #  obi_threshold: float = 0.20,        # Min 20% order book imbalance
                 #  wall_size_multiplier: float = 5.0,  # A wall is 5x larger than avg level
@@ -42,6 +44,7 @@ class SignalAnalyzer:
         self.max_sma_distance_std = max_sma_distance_std
         self.atr_h4_slope_threshold = atr_h4_slope_threshold
         self.last_signal_times = {}
+        self.timeframe = timeframe
         
         # # New Parameters
         # self.obi_threshold = obi_threshold
@@ -233,7 +236,7 @@ class SignalAnalyzer:
         4. Binance Volume Check (RVOL & Delta)
         """
         # 1. FETCH DATA
-        df_5M = self.mt5_core.get_price_data(symbol, count=28800)
+        df_5M = self.mt5_core.get_price_data(symbol, timeframe=self.timeframe, count=28800)
         df = self.mt5_core.get_enhanced_price_data(df_5M)
         df_4h_raw = self.mt5_core.get_price_data_4h(symbol, count=40)
         df_4h = self.mt5_core.get_enhanced_price_data(df_4h_raw)
