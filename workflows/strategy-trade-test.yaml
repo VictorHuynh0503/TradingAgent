@@ -1,0 +1,20 @@
+# Phase-1 harness workflow (manual / CLI steps)
+# Inspired by claude-trading-skills strategy-research-pipeline
+id: strategy-trade-test
+name: Strategy trade-test pipeline
+steps:
+  - id: journal_open
+    description: Record hypothesis and params before any trial
+    command: "document in ResearchJournal.open_hypothesis"
+  - id: data_quality
+    description: QC gate on snapshot meta.usable
+    command: "python -m tradingbot.cli.harness_cli --snapshot <id>  # rejects if not usable"
+  - id: trade_test
+    description: Bar-replay using shared domain strategy + stage simulator
+    command: "python -m tradingbot.cli.harness_cli --snapshot <id> --hypothesis-id <hid>"
+  - id: journal_append
+    description: Append trial metrics and disposition (done by harness CLI)
+    artifact: data/research_journal.jsonl
+  - id: audit
+    description: Review harness_last_result.json metrics before promoting params to live
+    artifact: data/harness_last_result.json

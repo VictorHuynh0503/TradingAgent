@@ -22,3 +22,17 @@ _pycache_/
 # Logs
 logs/
 *.log
+
+# Data lake (keep fixtures / snapshots intentionally added)
+data/raw/
+data/snapshots/
+data/research_journal.jsonl
+data/harness_last_result.json
+!tests/trade_tests/fixtures/
+
+# Packaging / pytest
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.eggs/

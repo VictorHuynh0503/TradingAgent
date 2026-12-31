@@ -1,165 +1,168 @@
 # MT5 Trading Bot V2
 
-An automated trading bot for MetaTrader 5 that uses ATR-based signals with multi-stage take profit management and Telegram notifications.
+Automated MetaTrader 5 bot using ATR-based signals, multi-stage take profit, Telegram notifications, plus a **Parquet/DuckDB data lake** and **trade-test harness** (shared strategy logic for live and research).
 
-## ⚠️ Important: Python Version Requirement
+## Important: Python Version Requirement
 
-**Python 3.10-3.12 is required** for this project. In the below Quick Start, we will be using Python 3.10 for demonstration.
+**Python 3.10–3.12 is required.** The MetaTrader5 package does not support Python 3.13+.
 
-The MetaTrader5 Python package does not support Python 3.13 or later. You must use **Python 3.10-3.12** for the MetaTrader5 package to install and work correctly.
+Prefer the Windows `py` launcher (`py -3.11` or `py -3.10`). An old 3.9 venv will not work for this project.
 
 ## Prerequisites
 
-- **Python 3.10-3.12** (required - see above)
-- **MetaTrader 5 (MT5)** installed and accessible
-- **MT5 Account** with login credentials
-- **Telegram Bot Token** and Chat ID (for notifications)
+- **Python 3.10–3.12**
+- **MetaTrader 5** installed and logged in
+- **Telegram** bot token and chat ID
+- For research/tests: no MT5 needed once a snapshot/fixture exists
 
-## Quick Start
+## Quick Start (Windows)
 
-### Telegram Bot Token
+### 1. Telegram credentials
 
-Follow this basic instruction on how to create a telegram bot and getting the chat id: [Git Gist](https://gist.github.com/zapisnicar/247d53f8e3980f6013a221d8c7459dc3)
+Create a bot and get a chat id: [gist](https://gist.github.com/zapisnicar/247d53f8e3980f6013a221d8c7459dc3)
 
-### Windows
+### 2. `.env` in the project root
 
-1. **Python 3.10 (REQUIRED)**
-   - Download Python 3.10 from: https://www.python.org/downloads/release/python-31011/
-   - During installation, **check "Add Python to PATH"** or add it manually after installation finished
-   - Verify installation: Open Command Prompt and run `py -3.10 --version` or `python -version`
-   - Should display: `Python 3.10.x`
+```
+TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
+TELEGRAM_CHAT_ID=your_telegram_chat_id_here
+LOG_FILE=logs/trading.log
+```
 
-2. **Create `.env` file** in the project root with the following content:
-   ```
-   TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
-   TELEGRAM_CHAT_ID=your_telegram_chat_id_here
-   LOG_FILE=logs/trading.log
-   ```
+(See `.env.example`.)
 
-3. **Run the setup script**:
-- Simply double-click the `run.bat` file in Windows Explorer
-- The script will automatically:
-  - Create a virtual environment
-  - Install all dependencies
-  - Check for .env file
-  - Start the bot
+### 3. Run
 
-### Linux
+Double-click `run.bat`, or from a shell:
 
-Reserve for future implementation.
+```bat
+run.bat BTCUSDm 300 M5
+```
 
-### Mac
+`run.bat` will:
 
-Reserve for future implementation.
+- Select Python 3.10 / 3.11 / 3.12 via the `py` launcher
+- Recreate `venv` if it is not 3.10–3.12
+- Install the package editable (`pip install -e ".[dev]"`)
+- Require `.env`, ensure `logs/`, then start the live bot
 
-## Usage
+### Linux / Mac
 
-### Basic Command
+`run.sh` exists as a starter; MT5 on Linux typically needs Wine. Prefer documenting your Wine prefix in `.env` (see `.env.example`).
+
+## Live trading usage
 
 ```bash
+# Via shim (same as run.bat)
 python main.py SYMBOL [OPTIONS]
+
+# Or module entry
+python -m tradingbot.cli.live SYMBOL [OPTIONS]
 ```
 
 ### Examples
 
 ```bash
-# Default settings (BTCUSD, $100 risk)
 python main.py BTCUSDm --risk 100
-
-# Custom symbol and risk
 python main.py XAUUSD --risk 200
-
-# With custom parameters
-python main.py BTCUSDm --risk 150 --atr-min 2.0 --atr-sl 3.5
-
-# Specify timeframe (e.g., M1, M5, M15, M30, H1, H4, D1)
-python main.py BTCUSDm --risk 150 --timeframe M15
+python main.py BTCUSDm --risk 150 --atr-min 2.0 --atr-sl 3.5 --timeframe M15
 ```
 
-## Stopping the Bot
-
-- Press `Ctrl+C` in the terminal/command prompt
-- Or close the terminal window
-
-## Logs
-
-Logs are saved to the `logs` directory (default: `logs/trading.log`)
-
-### Command Line Parameters
+### CLI parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `symbol` | str | Required | Trading symbol (e.g., BTCUSD, XAUUSD) |
+| `symbol` | str | Required | Trading symbol (e.g. BTCUSDm, XAUUSD) |
 | `--risk` | float | 100.0 | Risk amount per trade ($) |
-| `--atr-period` | int | 14 | ATR calculation period |
-| `--atr-min` | float | 1.75 | Minimum ATR multiplier for entry |
-| `--atr-max` | float | 4.0 | Maximum ATR multiplier for entry |
+| `--atr-period` | int | 14 | ATR period |
+| `--atr-min` | float | 1.75 | Min ATR multiplier for entry |
+| `--atr-max` | float | 4.0 | Max ATR multiplier for entry |
 | `--atr-sl` | float | 3.0 | ATR multiplier for stop loss |
-| `--max-sma-std` | float | 3.0 | Max SMA distance (std devs) |
-| `--tp1-mult` | float | 3.0 | TP1 candle range multiplier |
-| `--tp2-mult` | float | 8.0 | TP2 candle range multiplier |
-| `--tp3-mult` | float | 12.0 | TP3 candle range multiplier |
-| `--tp4-mult` | float | 20.0 | TP4 candle range multiplier |
+| `--max-sma-std` | float | 3.0 | Max SMA distance (std) |
+| `--tp1-mult` … `--tp4-mult` | float | 3 / 8 / 12 / 20 | TP candle-range multipliers |
+| `--timeframe` | str | M5 | MT5 timeframe |
 
-## Telegram Commands
+Stop with `Ctrl+C`. Logs default to `logs/trading.log` (JSON, rotating).
 
-Once the bot is running, you can control it via Telegram:
+## Data ingest, snapshots, harness
+
+Shared domain strategy means live filters match harness trade-tests.
+
+```bash
+# Pull MT5 bars into data/raw/mt5/... and optionally create a snapshot
+python -m tradingbot.cli.ingest --symbol BTCUSDm --timeframe M5 --count 5000 --snapshot
+
+# Replay a snapshot; append a research-journal trial
+python -m tradingbot.cli.harness_cli --snapshot YYYYMMDD_BTCUSDM_M5 --hypothesis-id atr-v1
+
+# Unit + trade tests (no live MT5; uses golden fixture)
+pytest -q
+```
+
+Workflow outline: [workflows/strategy-trade-test.yaml](workflows/strategy-trade-test.yaml)  
+Design: [docs/superpowers/specs/2026-12-31-trading-harness-design.md](docs/superpowers/specs/2026-12-31-trading-harness-design.md)
+
+## Telegram commands
 
 | Command | Description |
 |---------|-------------|
-| `/tradestatus` | Show bot status and active trades summary |
-| `/stopalgo` | Stop the trading algorithm |
-| `/balance` | Show account balance and equity |
-| `/trades` | Show detailed info for all active trades |
-| `/status` | Show current market status |
-| `/charts` | Generate and send SMA charts |
+| `/tradestatus` | Bot status and active trades |
+| `/stopalgo` | Stop the algorithm |
+| `/balance` | Account balance / equity |
+| `/trades` | Active trade details |
+| `/status` | Market status |
+| `/charts` | SMA distance charts |
 
-## Project Structure
+## Project structure
 
 ```
 tradingBotV2/
-├── main.py                 # Main entry point
-├── live_trading_bot.py     # Live trading bot orchestrator
-├── mt5_core.py            # MT5 connection and operations
-├── signal_analyzer.py     # Signal detection logic
-├── telegram_bot.py        # Telegram integration
-├── chart_generator.py      # Chart generation
-├── backtester.py          # Backtesting engine
-├── requirements.txt       # Python dependencies
-├── run.bat                # Windows startup script
-├── run.sh                 # Linux/Mac startup script
-└── .env                   # Environment variables (create this)
+├── main.py                      # Thin shim → tradingbot.cli.live
+├── pyproject.toml               # Package + deps (Python >=3.10,<3.13)
+├── requirements.txt             # Pip fallback list
+├── run.bat / run.sh             # Bootstrap + live launch
+├── src/tradingbot/
+│   ├── adapters/                # MT5, Telegram, Notifier
+│   ├── domain/                  # Shared strategy + risk (no I/O)
+│   ├── data/                    # Parquet lake, DuckDB, snapshots, QC
+│   ├── runtime/                 # Live bot, signal analyzer, charts
+│   ├── harness/                 # Journal + trade-test replay
+│   ├── research/                # Research runners (extensible)
+│   └── cli/                     # live, ingest, harness_cli
+├── data/raw/mt5/                # Ingested Parquet (gitignored)
+├── data/snapshots/              # Dated research panels (gitignored)
+├── tests/unit/                  # Domain / data / notifier tests
+├── tests/trade_tests/           # Golden harness trade-tests
+├── workflows/                   # Process manifests
+└── docs/superpowers/            # Design + plans
 ```
+
+Root modules such as `mt5_core.py` / `signal_analyzer.py` remain as **re-export shims** for older imports.
 
 ## Documentation
 
-- **[QUICK_REFERENCE.MD](QUICK_REFERENCE.MD)** - Quick reference for parameters and commands
+- [QUICK_REFERENCE.MD](QUICK_REFERENCE.MD) — params / schemas cheat sheet  
+- [Design spec](docs/superpowers/specs/2026-12-31-trading-harness-design.md) — Phase 1 harness architecture  
 
 ## Troubleshooting
 
-### "Python is not recognized"
-- Make sure Python 3.10 is installed and added to PATH
+### "Python is not recognized" / wrong version
+- Install Python 3.10–3.12 and use `py -3.11 --version` (or 3.10/3.12)
+- Delete `venv` and run `run.bat` again so it recreates on 3.10–3.12
 
 ### "No matching distribution found for MetaTrader5"
-- **You must use Python 3.10** - MetaTrader5 does not support Python 3.14+
-- Verify you're using Python 3.10: `py -3.10 --version`
-- Delete virtual environment and run the script `run.bat` or `run.sh` again
+- You are on Python 3.13+ or 3.9; switch to 3.10–3.12
 
 ### "Missing Telegram credentials"
-- Make sure `.env` file exists in the project root
-- Verify the file contains `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
-- Check for typos in variable names
+- Ensure `.env` exists with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
 
 ### Bot won't start
-- Check the logs in the `logs` directory
-- Make sure MT5 is running or accessible
-- Verify your MT5 account credentials are correct
+- Check `logs/`; confirm MT5 terminal is running and the symbol is visible
+
+### Editable install fails
+- `run.bat` falls back to `pip install -r requirements.txt`
+- Or manually: `py -3.11 -m pip install -e ".[dev]"`
 
 ## License
 
-This project is for educational purposes. Use at your own risk.
-
-## Support
-
-For issues and questions, check the documentation files or review the code comments.
-
+Educational use. Trading involves risk; you are responsible for all live decisions.
