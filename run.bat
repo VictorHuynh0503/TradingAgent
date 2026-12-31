@@ -3,24 +3,37 @@ setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo Starting MT5 Trading Bot...
-echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME]
-echo Example: run.bat BTCUSDm 300 M5
+echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME] [LOTS]
+echo Example: run.bat XAUUSD 100 M5 0.01
+echo.
+echo This opens a market BUY immediately, then monitors SL/TP in MT5.
+echo LOTS default 0.01 — raise only if your free margin allows it.
+echo Prerequisites:
+echo   1. MetaTrader 5 Desktop is open and logged in
+echo   2. AutoTrading MUST be ON ^(green toolbar button^) — otherwise orders are blocked
+echo   3. Tools -^> Options -^> Expert Advisors -^> Allow algorithmic trading
+echo   4. Symbol in Market Watch ^(exact name, e.g. XAUUSD^)
+echo   5. Watch the position under Toolbox -^> Trade
 echo.
 
 REM Read parameters (defaults if not provided)
 set "SYMBOL=%~1"
-if "%SYMBOL%"=="" set "SYMBOL=BTCUSDm"
+if "%SYMBOL%"=="" set "SYMBOL=XAUUSD"
 
 set "RISK=%~2"
-if "%RISK%"=="" set "RISK=300"
+if "%RISK%"=="" set "RISK=100"
 
 set "TIMEFRAME=%~3"
 if "%TIMEFRAME%"=="" set "TIMEFRAME=M5"
+
+set "LOTS=%~4"
+if "%LOTS%"=="" set "LOTS=0.01"
 
 echo Using:
 echo   Symbol    = %SYMBOL%
 echo   Risk      = %RISK%
 echo   Timeframe = %TIMEFRAME%
+echo   Lots      = %LOTS%
 echo.
 
 REM Prefer Python 3.10-3.12 (MetaTrader5 does not support 3.13+)
@@ -103,8 +116,8 @@ if errorlevel 1 (
 )
 
 echo.
-echo Starting live bot...
-python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME%
+echo Opening BUY on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
+python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now
 set "EXITCODE=!ERRORLEVEL!"
 
 echo.

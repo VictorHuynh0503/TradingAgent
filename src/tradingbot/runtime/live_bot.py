@@ -7,9 +7,11 @@ Single responsibility: Live trading execution and management
 import time
 import logging
 from typing import Dict, Any, Optional
-from tradingbot.adapters.mt5 import MT5Core
+import MetaTrader5 as mt5
+
+from tradingbot.adapters.mt5 import MT5Core, MAGIC_NUMBER
 from tradingbot.adapters.telegram import TelegramBot
-from tradingbot.domain.risk.levels import build_trade_levels, calculate_lot_size
+from tradingbot.domain.risk.levels import build_trade_levels
 from tradingbot.domain.models import Signal, StrategyParams
 from tradingbot.runtime.signal_analyzer import SignalAnalyzer
 from tradingbot.runtime.charting import ChartGenerator
@@ -24,16 +26,18 @@ class LiveTradingBot:
                  tp_multipliers: tuple = (1.2,2,4,8),
                  timeframe: str = "M5",
                  telegram_bot: Optional[TelegramBot] = None,
+                 fixed_lots: Optional[float] = None,
                  **signal_params):
         """
         Initialize live trading bot
         
         Args:
             symbol: Trading symbol
-            risk_amount: Risk amount per trade in dollars
+            risk_amount: Risk amount per trade in dollars (used when fixed_lots is None)
             atr_multiplier_sl: ATR multiplier for stop loss
             tp_multipliers: Tuple of candle range multipliers for TP levels (TP1, TP2, TP3)
             telegram_bot: Optional TelegramBot instance
+            fixed_lots: If set, use this volume instead of risk-based sizing
             **signal_params: Additional parameters for SignalAnalyzer
         """
         self.symbol = symbol
@@ -41,6 +45,7 @@ class LiveTradingBot:
         self.atr_multiplier_sl = atr_multiplier_sl
         self.tp_multipliers = tp_multipliers
         self.timeframe = timeframe
+        self.fixed_lots = fixed_lots
         self.running = False
         self.active_trades: Dict[int, Dict[str, Any]] = {}
         
@@ -54,10 +59,11 @@ class LiveTradingBot:
             self.chart_generator = ChartGenerator(self.mt5_core, self.telegram_bot)
             self._setup_telegram_commands()
         
-        # Validate symbol
-        if not self.mt5_core.get_symbol_info(symbol):
-            raise ValueError(f"Symbol {symbol} not found or not available")
-
+        # Validate symbol + trading permissions (must show in MT5 Desktop)
+        ready, reason = self.mt5_core.ensure_trading_ready(symbol)
+        if not ready:
+            raise ValueError(reason)
+        logger.info(reason)
         logger.info(f"Live Trading Bot initialized for {symbol}")
     
     def _setup_telegram_commands(self):
@@ -161,6 +167,59 @@ class LiveTradingBot:
     def check_for_signals(self) -> Optional[Dict[str, Any]]:
         """Check for trading signals"""
         return self.signal_analyzer.check_atr_signal(self.symbol)
+
+    def build_market_buy_signal(self) -> Dict[str, Any]:
+        """Build a BUY entry from current MT5 market data (no ATR filter wait)."""
+        tf = self.mt5_core.resolve_timeframe(self.timeframe)
+        df = self.mt5_core.get_price_data(self.symbol, timeframe=tf, count=100)
+        if df is None or len(df) < 20:
+            raise RuntimeError(f"Not enough price data for {self.symbol} to open BUY")
+
+        atr = self.mt5_core.calculate_atr(df, period=14)
+        if atr is None or atr <= 0:
+            raise RuntimeError(f"ATR unavailable for {self.symbol}")
+
+        tick = self.mt5_core.get_tick(self.symbol)
+        if tick is None:
+            raise RuntimeError(f"No tick for {self.symbol}")
+
+        last = df.iloc[-1]
+        candle_open = float(last["open"])
+        candle_close = float(last["close"])
+        candle_range = abs(candle_close - candle_open)
+        if candle_range <= 0:
+            candle_range = float(atr) * 0.25
+
+        entry_price = float(tick.ask)
+        return {
+            "symbol": self.symbol,
+            "direction": 0,  # BUY
+            "time": last["time"],
+            "entry_price": entry_price,
+            "signal_candle_open": candle_open,
+            "candle_range": candle_range,
+            "atr": float(atr),
+            "atr_ratio": candle_range / float(atr) if atr else 0.0,
+            "rvol": 0.0,
+            "sma_values": [],
+            "sma_distance_std": 0.0,
+        }
+
+    def open_buy_and_track(self) -> bool:
+        """Place a market BUY now and register it for monitor_trades()."""
+        signal = self.build_market_buy_signal()
+        logger.info(
+            "Opening immediate BUY on %s @ %s (risk=$%.2f)",
+            self.symbol,
+            signal["entry_price"],
+            self.risk_amount,
+        )
+        if self.telegram_bot:
+            self.telegram_bot.send_message(
+                f"🛒 Opening market BUY on {self.symbol} @ {signal['entry_price']} "
+                f"(risk ${self.risk_amount})"
+            )
+        return self.execute_trade(signal)
     
     def execute_trade(self, signal: Dict[str, Any]) -> bool:
         """Execute a trade based on signal"""
@@ -189,59 +248,125 @@ class LiveTradingBot:
                 sma_distance_std=signal.get("sma_distance_std", 0.0),
             )
             levels = build_trade_levels(sig, params)
-            order_type = 0 if direction == 0 else 1
+            order_type = mt5.ORDER_TYPE_BUY if direction == 0 else mt5.ORDER_TYPE_SELL
             stop_loss = levels.stop_loss
             tp_1, tp_2, tp_3, tp_4 = levels.tp_1, levels.tp_2, levels.tp_3, levels.tp_4
-            # Calculate lot size (shared domain formula)
-            lot_size = calculate_lot_size(entry_price, stop_loss, self.risk_amount)
-            
-            if lot_size < 0.05:
+
+            tick = self.mt5_core.get_tick(self.symbol)
+            price = (
+                (tick.ask if order_type == mt5.ORDER_TYPE_BUY else tick.bid)
+                if tick is not None
+                else entry_price
+            )
+
+            info = self.mt5_core.get_symbol_info(self.symbol)
+            min_lot = (info.volume_min if info is not None else None) or 0.01
+
+            if self.fixed_lots is not None:
+                lot_size = self.mt5_core.normalize_volume(self.symbol, float(self.fixed_lots))
+                logger.info("Using fixed lots=%.4f", lot_size)
+            else:
+                # Broker-aware risk sizing (tick_value), not naive risk/price_diff
+                lot_size = self.mt5_core.calc_lot_from_risk(
+                    self.symbol, entry_price, stop_loss, self.risk_amount
+                )
+                logger.info(
+                    "Risk-based lots=%.4f (risk=$%.2f, entry=%s, sl=%s)",
+                    lot_size,
+                    self.risk_amount,
+                    entry_price,
+                    stop_loss,
+                )
+
+            # Cap by free margin to avoid retcode 10019 No money
+            affordable = self.mt5_core.fit_volume_to_margin(
+                self.symbol, order_type, lot_size, price
+            )
+            if affordable < lot_size:
+                logger.warning(
+                    "Lot reduced for margin: requested=%.4f → affordable=%.4f",
+                    lot_size,
+                    affordable,
+                )
+            lot_size = affordable
+
+            if lot_size < min_lot:
+                msg = (
+                    f"❌ Lot size too small or not enough margin: {lot_size:.4f} "
+                    f"(min {min_lot}). Lower --lots or deposit more / free margin."
+                )
+                logger.warning(msg)
                 if self.telegram_bot:
-                    self.telegram_bot.send_message(f"❌ Lot size too small: {lot_size:.4f}")
+                    self.telegram_bot.send_message(msg)
                 return False
-            
-            # Send order
-            result = self.mt5_core.send_order(self.symbol, order_type, lot_size, comment="ATR_Strategy")
-            
-            if result and result.retcode == 10009:  # TRADE_RETCODE_DONE
-                ticket = result.order
-                actual_entry = result.price
-                
-                # Store trade info
+
+            # Market order → appears immediately in MT5 Trade tab / chart
+            result = self.mt5_core.send_order(
+                self.symbol,
+                order_type,
+                lot_size,
+                stop_loss=stop_loss,
+                comment="ATR_Strategy",
+                magic=MAGIC_NUMBER,
+            )
+
+            if result and result.retcode == mt5.TRADE_RETCODE_DONE:
+                ticket = self.mt5_core.find_position_ticket(
+                    self.symbol,
+                    magic=MAGIC_NUMBER,
+                    preferred_order=result.order,
+                ) or result.order
+                actual_entry = result.price or entry_price
+                filled_volume = getattr(result, "volume", None) or lot_size
+
                 self.active_trades[ticket] = {
                     'direction': direction,
                     'entry_price': actual_entry,
-                    'original_lot_size': lot_size,
-                    'remaining_lot_size': lot_size,
+                    'original_lot_size': filled_volume,
+                    'remaining_lot_size': filled_volume,
                     'stop_loss': stop_loss,
                     'tp_1': tp_1,
                     'tp_2': tp_2,
                     'tp_3': tp_3,
                     'tp_4': tp_4,
-                    'current_stage': 0,  # 0: initial, 1: tp1_hit, 2: tp2_hit, 3: tp3_hit
+                    'current_stage': 0,
                     'tp_1_hit': False,
                     'tp_2_hit': False,
                     'tp_3_hit': False,
                     'tp_4_hit': False,
-                    'signal_info': signal
+                    'signal_info': signal,
                 }
-                
-                # Set initial stop loss
+
+                # Ensure SL is on the position (visible on chart) if not set by deal
                 self.mt5_core.modify_position(ticket, self.symbol, stop_loss, None)
-                
-                # Send notification
+
+                logger.info(
+                    "LIVE ORDER OPEN in MT5 | ticket=%s %s %s entry=%s lot=%s SL=%s",
+                    ticket,
+                    "BUY" if direction == 0 else "SELL",
+                    self.symbol,
+                    actual_entry,
+                    filled_volume,
+                    stop_loss,
+                )
+
                 if self.telegram_bot:
-                    self._send_trade_notification(ticket, actual_entry, lot_size, stop_loss, 
-                                                 tp_1, tp_2, tp_3, direction, signal)
-                
+                    self._send_trade_notification(
+                        ticket, actual_entry, filled_volume, stop_loss,
+                        tp_1, tp_2, tp_3, direction, signal,
+                    )
+
                 return True
+
+            error_msg = f"❌ Failed to open {'BUY' if direction == 0 else 'SELL'} trade on {self.symbol}"
+            if result is None:
+                error_msg += f": order_send failed ({mt5.last_error()})"
             else:
-                error_msg = f"❌ Failed to open {'BUY' if direction == 0 else 'SELL'} trade"
-                if result:
-                    error_msg += f": {result.comment}"
-                if self.telegram_bot:
-                    self.telegram_bot.send_message(error_msg)
-                return False
+                error_msg += f": retcode={result.retcode} {result.comment}"
+            logger.error(error_msg)
+            if self.telegram_bot:
+                self.telegram_bot.send_message(error_msg)
+            return False
                 
         except Exception as e:
             error_msg = f"Error opening trade: {e}"
@@ -435,38 +560,65 @@ class LiveTradingBot:
         except Exception as e:
             logger.error(f"Error handling TP{tp_level}: {e}", exc_info=True)
     
-    def run(self):
-        """Main trading loop"""
-        logger.info(f"Starting live trading bot for {self.symbol}...")
-        
+    def run(self, buy_now: bool = False):
+        """Main trading loop — places real MT5 market orders you can watch live.
+
+        buy_now: open one market BUY immediately, then monitor SL/TP stages.
+        """
+        ready, reason = self.mt5_core.ensure_trading_ready(self.symbol)
+        if not ready:
+            raise RuntimeError(reason)
+        logger.info("Starting live trading for %s | %s", self.symbol, reason)
+
         if self.telegram_bot:
             self.telegram_bot.start_listening()
+            mode = "BUY now + monitor" if buy_now else "wait for ATR signals"
             self.telegram_bot.send_message(
                 f"🤖 Live Trading Bot Started!\n"
                 f"Symbol: {self.symbol}\n"
                 f"Risk per Trade: ${self.risk_amount}\n"
-                f"Strategy: ATR-based Multi-Stage TP\n\n"
+                f"Mode: {mode}\n"
+                f"Strategy: ATR Multi-Stage TP\n"
+                f"Watch MT5 → Toolbox → Trade\n\n"
                 f"Commands: /tradestatus, /stopalgo, /balance, /trades, /status"
             )
-        
+
         self.running = True
-        
+
         try:
+            if buy_now:
+                if not self.open_buy_and_track():
+                    raise RuntimeError(
+                        f"Failed to open BUY on {self.symbol}. "
+                        "Check MT5 AutoTrading, symbol name, and logs/trading.log"
+                    )
+                logger.info(
+                    "BUY is live in MT5. Monitoring every 5s — watch Toolbox → Trade."
+                )
+
             while self.running:
-                # Check for signals
-                signal = self.check_for_signals()
-                if signal:
+                ready, reason = self.mt5_core.ensure_trading_ready(self.symbol)
+                if not ready:
+                    logger.error("Trading not ready: %s", reason)
                     if self.telegram_bot:
-                        self.telegram_bot.send_message(f"📊 Signal detected: {signal['direction']} at {signal['entry_price']}")
-                    logger.info(f"Signal detected: {signal}")
-                    self.execute_trade(signal)
-                
-                # Monitor active trades
+                        self.telegram_bot.send_message(f"⚠️ Trading paused: {reason}")
+                    time.sleep(30)
+                    continue
+
+                if not buy_now and not self.active_trades:
+                    signal = self.check_for_signals()
+                    if signal:
+                        direction_text = "BUY" if signal["direction"] == 0 else "SELL"
+                        msg = f"📊 Signal: {direction_text} @ {signal['entry_price']}"
+                        logger.info("%s | %s", msg, signal)
+                        if self.telegram_bot:
+                            self.telegram_bot.send_message(msg)
+                        self.execute_trade(signal)
+
                 self.monitor_trades()
-                
-                # Wait before next check
-                time.sleep(60) 
-                
+                # Faster poll while managing an open position
+                time.sleep(5 if self.active_trades else 60)
+
         except KeyboardInterrupt:
             logger.info("Bot stopped by user")
             self.running = False
