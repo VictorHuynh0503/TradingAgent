@@ -75,12 +75,11 @@ def setup_logging(logfile=None, level=logging.INFO):
     except Exception as e:
         print(f"Warning: Failed to add file handler: {e}")
 
-    # # Console handler (INFO and above, human-readable format)
-    # ch = logging.StreamHandler()
-    # ch.setLevel(logging.INFO)
-    # ch.setFormatter(console_fmt)
-    # logger.addHandler(ch)
+    # Console handler so MT5 connection / order errors are visible in run.bat
+    ch = logging.StreamHandler()
+    ch.setLevel(logging.INFO)
+    ch.setFormatter(console_fmt)
+    logger.addHandler(ch)
 
-    # logger.info("Logging initialized", extra={'logfile': logfile})
-
+    logger.info("Logging initialized (logfile=%s)", logfile)
     return logger
