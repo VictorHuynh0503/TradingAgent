@@ -2,9 +2,9 @@
 
 > **For agentic workers:** Implement task-by-task. Design: `docs/superpowers/specs/2026-12-31-trading-harness-design.md`.
 
-**Goal:** Package the MT5 bot, add Parquet+DuckDB lake/snapshots, unify strategy/risk domain, ship pytest trade-test harness with research journal.
+**Goal:** Package the MT5 agent, add Parquet+DuckDB lake/snapshots, unify strategy/risk domain, ship pytest trade-test harness with research journal.
 
-**Architecture:** Strangler migration into `src/tradingbot/` with adapters / domain / data / runtime / harness / cli; root shims preserve imports.
+**Architecture:** Strangler migration into `src/tradingagent/` with adapters / domain / data / runtime / harness / cli; root shims preserve imports.
 
 **Tech Stack:** Python 3.10–3.12, MetaTrader5, pandas, numpy, pyarrow, duckdb, pytest, PyYAML, requests.
 

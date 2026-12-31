@@ -7,7 +7,7 @@
 
 ## Goal
 
-Restructure the flat MT5 ATR bot into a package with an organized market-data lake, a shared strategy/risk domain (live == harness), and a trade-test harness with research-journal artifacts inspired by [claude-trading-skills](https://github.com/tradermonty/claude-trading-skills). Keep live trading working via a thin `main.py` shim.
+Restructure the flat MT5 ATR agent into a package with an organized market-data lake, a shared strategy/risk domain (live == harness), and a trade-test harness with research-journal artifacts inspired by [claude-trading-skills](https://github.com/tradermonty/claude-trading-skills). Keep live trading working via a thin `main.py` shim.
 
 ## Architecture
 
@@ -19,13 +19,13 @@ adapters (MT5, Telegram) → domain (strategy, risk) → runtime / research / ha
 
 ### Package layout
 
-- `src/tradingbot/adapters/` — I/O only (MT5, Telegram)
-- `src/tradingbot/domain/` — pure strategy/risk; no MT5 imports
-- `src/tradingbot/data/` — ingest, Parquet store, DuckDB, snapshots, QC
-- `src/tradingbot/research/` — backtester / simulation runners
-- `src/tradingbot/runtime/` — live bot orchestration
-- `src/tradingbot/harness/` — journal, trade-test, fixtures
-- `src/tradingbot/cli/` — live, ingest, harness entrypoints
+- `src/tradingagent/adapters/` — I/O only (MT5, Telegram)
+- `src/tradingagent/domain/` — pure strategy/risk; no MT5 imports
+- `src/tradingagent/data/` — ingest, Parquet store, DuckDB, snapshots, QC
+- `src/tradingagent/research/` — backtester / simulation runners
+- `src/tradingagent/runtime/` — live agent orchestration
+- `src/tradingagent/harness/` — journal, trade-test, fixtures
+- `src/tradingagent/cli/` — live, ingest, harness entrypoints
 - Root modules remain thin re-export shims during migration
 
 ### Data plane
@@ -65,7 +65,7 @@ adapters (MT5, Telegram) → domain (strategy, risk) → runtime / research / ha
 
 ## Phase-1 acceptance
 
-1. Package under `src/tradingbot/` + thin `main.py`
+1. Package under `src/tradingagent/` + thin `main.py`
 2. Parquet lake + DuckDB + snapshot/QC
 3. Shared domain used by live path and harness
 4. Golden trade-test + journal format

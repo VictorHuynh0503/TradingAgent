@@ -1,6 +1,6 @@
-# MT5 Trading Bot V2
+# MT5 Trading Agent
 
-Automated MetaTrader 5 bot using ATR-based signals, multi-stage take profit, Telegram notifications, plus a **Parquet/DuckDB data lake** and **trade-test harness** (shared strategy logic for live and research).
+Automated MetaTrader 5 agent using ATR-based signals, multi-stage take profit, Telegram notifications, plus a **Parquet/DuckDB data lake** and **trade-test harness** (shared strategy logic for live and research).
 
 ## Important: Python Version Requirement
 
@@ -44,7 +44,7 @@ run.bat BTCUSDm 300 M5
 - Select Python 3.10 / 3.11 / 3.12 via the `py` launcher
 - Recreate `venv` if it is not 3.10–3.12
 - Install the package editable (`pip install -e ".[dev]"`)
-- Require `.env`, ensure `logs/`, then start the live bot
+- Require `.env`, ensure `logs/`, then start the live agent
 
 ### Linux / Mac
 
@@ -57,7 +57,7 @@ run.bat BTCUSDm 300 M5
 python main.py SYMBOL [OPTIONS]
 
 # Or module entry
-python -m tradingbot.cli.live SYMBOL [OPTIONS]
+python -m tradingagent.cli.live SYMBOL [OPTIONS]
 ```
 
 ### Examples
@@ -90,10 +90,10 @@ Shared domain strategy means live filters match harness trade-tests.
 
 ```bash
 # Pull MT5 bars into data/raw/mt5/... and optionally create a snapshot
-python -m tradingbot.cli.ingest --symbol BTCUSDm --timeframe M5 --count 5000 --snapshot
+python -m tradingagent.cli.ingest --symbol BTCUSDm --timeframe M5 --count 5000 --snapshot
 
 # Replay a snapshot; append a research-journal trial
-python -m tradingbot.cli.harness_cli --snapshot YYYYMMDD_BTCUSDM_M5 --hypothesis-id atr-v1
+python -m tradingagent.cli.harness_cli --snapshot YYYYMMDD_BTCUSDM_M5 --hypothesis-id atr-v1
 
 # Unit + trade tests (no live MT5; uses golden fixture)
 pytest -q
@@ -116,16 +116,16 @@ Design: [docs/superpowers/specs/2026-12-31-trading-harness-design.md](docs/super
 ## Project structure
 
 ```
-tradingBotV2/
-├── main.py                      # Thin shim → tradingbot.cli.live
+TradingAgent/
+├── main.py                      # Thin shim → tradingagent.cli.live
 ├── pyproject.toml               # Package + deps (Python >=3.10,<3.13)
 ├── requirements.txt             # Pip fallback list
 ├── run.bat / run.sh             # Bootstrap + live launch
-├── src/tradingbot/
+├── src/tradingagent/
 │   ├── adapters/                # MT5, Telegram, Notifier
 │   ├── domain/                  # Shared strategy + risk (no I/O)
 │   ├── data/                    # Parquet lake, DuckDB, snapshots, QC
-│   ├── runtime/                 # Live bot, signal analyzer, charts
+│   ├── runtime/                 # Live agent, signal analyzer, charts
 │   ├── harness/                 # Journal + trade-test replay
 │   ├── research/                # Research runners (extensible)
 │   └── cli/                     # live, ingest, harness_cli

@@ -8,10 +8,10 @@ steps:
     command: "document in ResearchJournal.open_hypothesis"
   - id: data_quality
     description: QC gate on snapshot meta.usable
-    command: "python -m tradingbot.cli.harness_cli --snapshot <id>  # rejects if not usable"
+    command: "python -m tradingagent.cli.harness_cli --snapshot <id>  # rejects if not usable"
   - id: trade_test
     description: Bar-replay using shared domain strategy + stage simulator
-    command: "python -m tradingbot.cli.harness_cli --snapshot <id> --hypothesis-id <hid>"
+    command: "python -m tradingagent.cli.harness_cli --snapshot <id> --hypothesis-id <hid>"
   - id: journal_append
     description: Append trial metrics and disposition (done by harness CLI)
     artifact: data/research_journal.jsonl

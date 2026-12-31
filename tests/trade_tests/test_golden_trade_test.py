@@ -4,14 +4,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tradingbot.data.quality import check_bars_quality
-from tradingbot.data.snapshots import create_snapshot
-from tradingbot.domain.models import StrategyParams
-from tradingbot.domain.risk.stages import StageSimulator
-from tradingbot.domain.risk.levels import open_trade_state
-from tradingbot.domain.models import Signal
-from tradingbot.harness.journal import ResearchJournal
-from tradingbot.harness.trade_test import run_trade_test
+from tradingagent.data.quality import check_bars_quality
+from tradingagent.data.snapshots import create_snapshot
+from tradingagent.domain.models import StrategyParams
+from tradingagent.domain.risk.stages import StageSimulator
+from tradingagent.domain.risk.levels import open_trade_state
+from tradingagent.domain.models import Signal
+from tradingagent.harness.journal import ResearchJournal
+from tradingagent.harness.trade_test import run_trade_test
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 GOLDEN = FIXTURE_DIR / "golden_m5.parquet"

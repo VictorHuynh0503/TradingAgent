@@ -1,6 +1,6 @@
-"""Thin shim — prefer `python -m tradingbot.cli.live`."""
+"""Thin shim — prefer `python -m tradingagent.cli.live`."""
 
-from tradingbot.cli.live import main
+from tradingagent.cli.live import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

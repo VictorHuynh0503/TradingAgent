@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==================== run.sh ====================
-# Ubuntu/Linux startup script for MT5 Trading Bot
+# Ubuntu/Linux startup script for MT5 Trading Agent
 # Replaces run.bat for Linux deployment
 
 set -euo pipefail
 cd "$(dirname "$0")"
 
-echo "Starting MT5 Trading Bot..."
+echo "Starting MT5 Trading Agent..."
 
 # Create virtual environment if it doesn't exist
 if [ ! -d "venv" ]; then
@@ -45,4 +45,4 @@ echo "Starting application..."
 python main.py BTCUSD --risk 100
 
 # Note: For production deployment, use systemd instead of this script
-# See tradingbotsignalv2.service for systemd configuration
+# See tradingagent.service for systemd configuration

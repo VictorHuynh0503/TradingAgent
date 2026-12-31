@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from tradingbot.domain.models import StrategyParams
-from tradingbot.domain.strategy.atr_signal import evaluate_atr_signal
+from tradingagent.domain.models import StrategyParams
+from tradingagent.domain.strategy.atr_signal import evaluate_atr_signal
 
 
 def _make_frames(n=200, spike_at=-2):

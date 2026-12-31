@@ -1,5 +1,5 @@
 """Backward-compatible re-export."""
 
-from tradingbot.runtime.signal_analyzer import SignalAnalyzer
+from tradingagent.runtime.signal_analyzer import SignalAnalyzer
 
 __all__ = ["SignalAnalyzer"]

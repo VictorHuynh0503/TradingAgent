@@ -63,7 +63,7 @@ python main.py SYMBOL [OPTIONS]
 
 | Command | Description |
 |---------|-------------|
-| `/tradestatus` | Show bot status and active trades summary |
+| `/tradestatus` | Show agent status and active trades summary |
 | `/stopalgo` | Stop the trading algorithm |
 | `/balance` | Show account balance and equity |
 | `/trades` | Show detailed info for all active trades |

@@ -1,4 +1,4 @@
-from tradingbot.adapters.notifier import LogNotifier
+from tradingagent.adapters.notifier import LogNotifier
 
 
 def test_log_notifier_does_not_raise():

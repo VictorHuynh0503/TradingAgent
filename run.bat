@@ -2,6 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 
+<<<<<<< Updated upstream
 echo Starting MT5 Trading Bot...
 echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME] [LOTS]
 echo Example: run.bat XAUUSD 100 M5 0.01
@@ -14,6 +15,11 @@ echo   2. AutoTrading MUST be ON ^(green toolbar button^) — otherwise orders a
 echo   3. Tools -^> Options -^> Expert Advisors -^> Allow algorithmic trading
 echo   4. Symbol in Market Watch ^(exact name, e.g. XAUUSD^)
 echo   5. Watch the position under Toolbox -^> Trade
+=======
+echo Starting MT5 Trading Agent...
+echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME]
+echo Example: run.bat BTCUSDm 300 M5
+>>>>>>> Stashed changes
 echo.
 
 REM Read parameters (defaults if not provided)
@@ -116,8 +122,13 @@ if errorlevel 1 (
 )
 
 echo.
+<<<<<<< Updated upstream
 echo Opening BUY on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
 python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now
+=======
+echo Starting live agent...
+python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME%
+>>>>>>> Stashed changes
 set "EXITCODE=!ERRORLEVEL!"
 
 echo.

@@ -1,11 +1,11 @@
 import numpy as np
 import pandas as pd
 
-from tradingbot.domain.features import calculate_lsr_slope
-from tradingbot.domain.models import Signal, StrategyParams
-from tradingbot.domain.risk.levels import build_trade_levels, calculate_lot_size
-from tradingbot.domain.risk.stages import StageSimulator, apply_price_tick
-from tradingbot.domain.risk.levels import open_trade_state
+from tradingagent.domain.features import calculate_lsr_slope
+from tradingagent.domain.models import Signal, StrategyParams
+from tradingagent.domain.risk.levels import build_trade_levels, calculate_lot_size
+from tradingagent.domain.risk.stages import StageSimulator, apply_price_tick
+from tradingagent.domain.risk.levels import open_trade_state
 
 
 def test_lsr_slope_positive():

@@ -1,9 +1,9 @@
 import numpy as np
 import pandas as pd
 
-from tradingbot.data.quality import check_bars_quality
-from tradingbot.data.snapshots import create_snapshot, load_snapshot
-from tradingbot.data.store import MarketStore
+from tradingagent.data.quality import check_bars_quality
+from tradingagent.data.snapshots import create_snapshot, load_snapshot
+from tradingagent.data.store import MarketStore
 
 
 def _sample_bars(n=60):
