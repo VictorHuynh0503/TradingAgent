@@ -83,16 +83,21 @@ class TelegramBot:
             text = message['text'].strip()
             chat_id = message['chat']['id']
             
-            # Only respond to messages from the configured chat
-            if str(chat_id) == str(self.chat_id):
-                # Find and execute command handler
-                for command, handler in self.command_handlers.items():
-                    if text.lower().startswith(command.lower()):
-                        try:
-                            handler(message)
-                        except Exception as e:
-                            self.send_message(f"❌ Error executing command: {e}")
+            # Only respond to messages from the configured chat.
+            # Match the first whitespace-delimited token exactly so /stopalgo
+            # does not run the /start handler. The message keeps its full text.
+            if str(chat_id) == str(self.chat_id) and text:
+                token = text.split(maxsplit=1)[0].lower()
+                handler = None
+                for command, candidate in self.command_handlers.items():
+                    if command.lower() == token:
+                        handler = candidate
                         break
+                if handler is not None:
+                    try:
+                        handler(message)
+                    except Exception as e:
+                        self.send_message(f"❌ Error executing command: {e}")
     
     def handle_start(self, message: Dict):
         """Default start command handler"""

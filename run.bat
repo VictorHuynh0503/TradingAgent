@@ -4,10 +4,15 @@ cd /d "%~dp0"
 
 <<<<<<< Updated upstream
 echo Starting MT5 Trading Bot...
-echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME] [LOTS]
-echo Example: run.bat XAUUSD 100 M5 0.01
+echo Usage:
+echo   run.bat close all
+echo   run.bat close 123456789
+echo   run.bat XAUUSD close
+echo   run.bat monitor
+echo   run.bat XAUUSD 100 M5 0.01 buy^|sell
 echo.
-echo This opens a market BUY immediately, then monitors SL/TP in MT5.
+echo Modes: buy (default) opens market BUY; sell opens SELL; close flattens MT5 positions; monitor watches the portfolio.
+echo.
 echo LOTS default 0.01 — raise only if your free margin allows it.
 echo Prerequisites:
 echo   1. MetaTrader 5 Desktop is open and logged in
@@ -22,25 +27,57 @@ echo Example: run.bat BTCUSDm 300 M5
 >>>>>>> Stashed changes
 echo.
 
-REM Read parameters (defaults if not provided)
-set "SYMBOL=%~1"
-if "%SYMBOL%"=="" set "SYMBOL=XAUUSD"
+REM Parse mode before venv so monitor/close do not look like a symbol
+set "MODE="
+set "CLOSE_TARGET="
+if /I "%~1"=="monitor" (
+  set "MODE=monitor"
+) else if /I "%~1"=="close" (
+  set "MODE=close"
+  set "CLOSE_TARGET=%~2"
+  if "!CLOSE_TARGET!"=="" set "CLOSE_TARGET=all"
+) else if /I "%~2"=="close" (
+  set "MODE=close"
+  set "CLOSE_TARGET=%~1"
+) else (
+  set "SYMBOL=%~1"
+  if "!SYMBOL!"=="" set "SYMBOL=XAUUSD"
+  set "RISK=%~2"
+  if "!RISK!"=="" set "RISK=100"
+  set "TIMEFRAME=%~3"
+  if "!TIMEFRAME!"=="" set "TIMEFRAME=M5"
+  set "LOTS=%~4"
+  if "!LOTS!"=="" set "LOTS=0.01"
+  set "MODE=%~5"
+  if "!MODE!"=="" set "MODE=buy"
+  if /I "!MODE!"=="close" set "CLOSE_TARGET=!SYMBOL!"
+)
 
-set "RISK=%~2"
-if "%RISK%"=="" set "RISK=100"
+set "MODE_OK="
+for %%A in (buy sell close monitor) do if /I "!MODE!"=="%%A" set "MODE_OK=1"
+if not defined MODE_OK (
+  echo ERROR: Invalid mode "!MODE!". Use buy, sell, close, or monitor.
+  pause
+  exit /b 1
+)
 
-set "TIMEFRAME=%~3"
-if "%TIMEFRAME%"=="" set "TIMEFRAME=M5"
-
-set "LOTS=%~4"
-if "%LOTS%"=="" set "LOTS=0.01"
-
-echo Using:
-echo   Symbol    = %SYMBOL%
-echo   Risk      = %RISK%
-echo   Timeframe = %TIMEFRAME%
-echo   Lots      = %LOTS%
-echo.
+if /I "!MODE!"=="buy" (
+  echo Using:
+  echo   Symbol    = !SYMBOL!
+  echo   Risk      = !RISK!
+  echo   Timeframe = !TIMEFRAME!
+  echo   Lots      = !LOTS!
+  echo   Mode      = !MODE!
+  echo.
+) else if /I "!MODE!"=="sell" (
+  echo Using:
+  echo   Symbol    = !SYMBOL!
+  echo   Risk      = !RISK!
+  echo   Timeframe = !TIMEFRAME!
+  echo   Lots      = !LOTS!
+  echo   Mode      = !MODE!
+  echo.
+)
 
 REM Prefer Python 3.10-3.12 (MetaTrader5 does not support 3.13+)
 set "PY_CMD="
@@ -122,6 +159,7 @@ if errorlevel 1 (
 )
 
 echo.
+<<<<<<< HEAD
 <<<<<<< Updated upstream
 echo Opening BUY on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
 python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now
@@ -129,6 +167,21 @@ python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --bu
 echo Starting live agent...
 python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME%
 >>>>>>> Stashed changes
+=======
+if /I "!MODE!"=="monitor" (
+  echo Starting portfolio monitor...
+  python main.py --monitor
+) else if /I "!MODE!"=="close" (
+  echo Closing MT5 positions target=!CLOSE_TARGET! ...
+  python main.py --close !CLOSE_TARGET!
+) else if /I "!MODE!"=="sell" (
+  echo Opening SELL on !SYMBOL! ^(risk=!RISK!, tf=!TIMEFRAME!, lots=!LOTS!^) then monitoring...
+  python main.py !SYMBOL! --risk !RISK! --timeframe !TIMEFRAME! --lots !LOTS! --buy-now --side sell
+) else (
+  echo Opening BUY on !SYMBOL! ^(risk=!RISK!, tf=!TIMEFRAME!, lots=!LOTS!^) then monitoring...
+  python main.py !SYMBOL! --risk !RISK! --timeframe !TIMEFRAME! --lots !LOTS! --buy-now --side buy
+)
+>>>>>>> ede4195f52c87767557e17713af22db598478bdc
 set "EXITCODE=!ERRORLEVEL!"
 
 echo.

@@ -1,0 +1,125 @@
+# Review package Task 1
+BASE: 39b01b17633e7b7f8fd4b71895a1e0053d2e4757
+HEAD: working tree (uncommitted)
+
+## git status
+## feat/develop_modules
+ M src/tradingbot/cli/live.py
+?? .superpowers/
+?? docs/superpowers/plans/2026-12-31-buy-sell-close.md
+?? docs/superpowers/specs/2026-12-31-buy-sell-close-design.md
+?? tests/unit/test_live_cli.py
+
+## git diff --stat HEAD -- tracked
+ src/tradingbot/cli/live.py | 24 +++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+## git diff -U10 live.py
+diff --git a/src/tradingbot/cli/live.py b/src/tradingbot/cli/live.py
+index 90e6fb4..8842921 100644
+--- a/src/tradingbot/cli/live.py
++++ b/src/tradingbot/cli/live.py
+@@ -11,20 +11,30 @@ from dotenv import load_dotenv
+ 
+ from tradingbot.adapters.mt5 import MT5Core
+ from tradingbot.adapters.telegram import TelegramBot
+ from tradingbot.logging_config import setup_logging
+ from tradingbot.runtime.live_bot import LiveTradingBot
+ 
+ load_dotenv()
+ logger = logging.getLogger(__name__)
+ 
+ 
++def side_to_direction(side: str) -> int:
++    """Map CLI side string to strategy direction (0 BUY, 1 SELL)."""
++    normalized = (side or "buy").strip().lower()
++    if normalized == "buy":
++        return 0
++    if normalized == "sell":
++        return 1
++    raise ValueError(f"Invalid side: {side!r} (expected buy|sell)")
++
++
+ def build_parser() -> argparse.ArgumentParser:
+     parser = argparse.ArgumentParser(
+         description="MT5 Live Trading System",
+         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+     )
+     parser.add_argument("symbol", help="Trading symbol (e.g., BTCUSD, XAUUSD)")
+     parser.add_argument("--risk", type=float, default=100.0, help="Risk amount per trade in dollars")
+     parser.add_argument("--atr-period", type=int, default=14, help="ATR calculation period")
+     parser.add_argument("--atr-min", type=float, default=1.75, help="Minimum ATR multiplier for entry")
+     parser.add_argument("--atr-max", type=float, default=4.0, help="Maximum ATR multiplier for entry")
+@@ -35,23 +45,35 @@ def build_parser() -> argparse.ArgumentParser:
+     parser.add_argument("--tp3-mult", type=float, default=12.0)
+     parser.add_argument("--tp4-mult", type=float, default=20.0)
+     parser.add_argument("--timeframe", type=str, default="M5")
+     parser.add_argument(
+         "--lots",
+         type=float,
+         default=None,
+         help="Fixed lot size (e.g. 0.01). If omitted, size from --risk and cap by free margin",
+     )
+     parser.add_argument(
++        "--side",
++        choices=("buy", "sell"),
++        default="buy",
++        help="Direction when opening immediately with --buy-now",
++    )
++    mode = parser.add_mutually_exclusive_group()
++    mode.add_argument(
+         "--buy-now",
+         action="store_true",
+-        help="Open a market BUY immediately, then monitor SL/TP in MT5",
++        help="Open a market order immediately (--side), then monitor SL/TP in MT5",
++    )
++    mode.add_argument(
++        "--close-now",
++        action="store_true",
++        help="Close bot-tracked active trades for symbol and exit",
+     )
+     return parser
+ 
+ 
+ def main(argv: list[str] | None = None) -> int:
+     setup_logging(logfile=os.getenv("LOG_FILE", "logs/trading.log"))
+     args = build_parser().parse_args(argv)
+ 
+     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+
+## NEW FILE tests/unit/test_live_cli.py
+import pytest
+
+from tradingbot.cli.live import build_parser, side_to_direction
+
+
+def test_side_to_direction():
+    assert side_to_direction("buy") == 0
+    assert side_to_direction("sell") == 1
+
+
+def test_parser_defaults_side_buy():
+    args = build_parser().parse_args(["XAUUSD"])
+    assert args.side == "buy"
+    assert args.buy_now is False
+    assert args.close_now is False
+
+
+def test_parser_sell_now():
+    args = build_parser().parse_args(["XAUUSD", "--buy-now", "--side", "sell"])
+    assert args.buy_now is True
+    assert args.side == "sell"
+    assert args.close_now is False
+
+
+def test_parser_close_now():
+    args = build_parser().parse_args(["XAUUSD", "--close-now"])
+    assert args.close_now is True
+    assert args.buy_now is False
+
+
+def test_parser_rejects_buy_now_and_close_now():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["XAUUSD", "--buy-now", "--close-now"])
+

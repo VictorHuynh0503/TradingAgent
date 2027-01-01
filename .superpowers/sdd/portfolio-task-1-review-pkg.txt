@@ -1,0 +1,147 @@
+# Portfolio Task 1 review
+"""Pure helpers for portfolio close targets, trailing stops, and monitor commands."""
+
+from __future__ import annotations
+
+
+def parse_close_target(raw: str, default_symbol: str | None = None) -> tuple[str, str | int | None]:
+    text = (raw or "").strip()
+    if not text:
+        if default_symbol:
+            return ("symbol", default_symbol)
+        return ("all", None)
+    if text.lower() == "all":
+        return ("all", None)
+    if text.lower().startswith("symbol:"):
+        symbol = text.split(":", 1)[1].strip()
+        return ("symbol", symbol or (default_symbol or ""))
+    if text.isdigit():
+        return ("ticket", int(text))
+    return ("symbol", text)
+
+
+def select_positions(positions: list, kind: str, value) -> list:
+    if kind == "all":
+        return list(positions)
+    if kind == "ticket":
+        ticket = int(value)
+        return [p for p in positions if int(p.ticket) == ticket]
+    if kind == "symbol":
+        symbol = str(value)
+        return [p for p in positions if str(p.symbol) == symbol]
+    return []
+
+
+def trail_candidate_sl(
+    *,
+    side: int,
+    bid: float,
+    ask: float,
+    point: float,
+    points: int,
+    current_sl: float,
+) -> float | None:
+    distance = float(points) * float(point)
+    if side == 0:
+        candidate = float(bid) - distance
+        if current_sl <= 0 or candidate > current_sl:
+            return candidate
+        return None
+    if side == 1:
+        candidate = float(ask) + distance
+        if current_sl <= 0 or candidate < current_sl:
+            return candidate
+        return None
+    return None
+
+
+def parse_portfolio_command(line: str) -> dict:
+    text = (line or "").strip().lower()
+    if text.startswith("/"):
+        text = text[1:].strip()
+    parts = text.split()
+    if not parts:
+        return {"cmd": "error", "message": "empty command"}
+    cmd = parts[0]
+    if cmd in ("list", "quit"):
+        return {"cmd": cmd}
+    if cmd in ("sl", "tp"):
+        if len(parts) < 3:
+            return {"cmd": "error", "message": f"{cmd} needs ticket and price"}
+        try:
+            return {"cmd": cmd, "ticket": int(parts[1]), "price": float(parts[2])}
+        except ValueError:
+            return {"cmd": "error", "message": f"bad {cmd} arguments"}
+    if cmd == "trail":
+        if len(parts) < 3:
+            return {"cmd": "error", "message": "trail needs ticket and points"}
+        try:
+            ticket = int(parts[1])
+        except ValueError:
+            return {"cmd": "error", "message": "bad trail ticket"}
+        if parts[2] == "off":
+            return {"cmd": "trail", "ticket": ticket, "points": 0}
+        try:
+            return {"cmd": "trail", "ticket": ticket, "points": int(parts[2])}
+        except ValueError:
+            return {"cmd": "error", "message": "bad trail points"}
+    if cmd == "close":
+        target = " ".join(parts[1:]) if len(parts) > 1 else "all"
+        return {"cmd": "close", "target": target}
+    return {"cmd": "error", "message": f"unknown command: {cmd}"}
+
+## TEST FILE
+import pytest
+from types import SimpleNamespace
+
+from tradingbot.runtime.portfolio import (
+    parse_close_target,
+    select_positions,
+    trail_candidate_sl,
+    parse_portfolio_command,
+)
+
+
+def test_parse_close_target_all():
+    assert parse_close_target("all") == ("all", None)
+
+
+def test_parse_close_target_ticket():
+    assert parse_close_target("123456") == ("ticket", 123456)
+
+
+def test_parse_close_target_symbol_forms():
+    assert parse_close_target("XAUUSD") == ("symbol", "XAUUSD")
+    assert parse_close_target("symbol:EURUSD") == ("symbol", "EURUSD")
+
+
+def test_select_positions():
+    positions = [
+        SimpleNamespace(ticket=1, symbol="XAUUSD"),
+        SimpleNamespace(ticket=2, symbol="EURUSD"),
+    ]
+    assert [p.ticket for p in select_positions(positions, "all", None)] == [1, 2]
+    assert [p.ticket for p in select_positions(positions, "ticket", 2)] == [2]
+    assert [p.ticket for p in select_positions(positions, "symbol", "XAUUSD")] == [1]
+
+
+def test_trail_buy_only_raises():
+    assert trail_candidate_sl(side=0, bid=110.0, ask=110.1, point=0.01, points=100, current_sl=108.0) == 109.0
+    assert trail_candidate_sl(side=0, bid=110.0, ask=110.1, point=0.01, points=100, current_sl=109.5) is None
+
+
+def test_trail_sell_only_lowers():
+    assert trail_candidate_sl(side=1, bid=109.9, ask=110.0, point=0.01, points=100, current_sl=112.0) == 111.0
+    assert trail_candidate_sl(side=1, bid=109.9, ask=110.0, point=0.01, points=100, current_sl=110.5) is None
+
+
+def test_parse_commands():
+    assert parse_portfolio_command("sl 10 1.234") == {"cmd": "sl", "ticket": 10, "price": 1.234}
+    assert parse_portfolio_command("/tp 10 1.5") == {"cmd": "tp", "ticket": 10, "price": 1.5}
+    assert parse_portfolio_command("trail 10 50") == {"cmd": "trail", "ticket": 10, "points": 50}
+    assert parse_portfolio_command("trail 10 off") == {"cmd": "trail", "ticket": 10, "points": 0}
+    assert parse_portfolio_command("close all") == {"cmd": "close", "target": "all"}
+    assert parse_portfolio_command("list")["cmd"] == "list"
+    assert parse_portfolio_command("quit")["cmd"] == "quit"
+    assert parse_portfolio_command("nope")["cmd"] == "error"
+
