@@ -1,0 +1,644 @@
+# Final review — portfolio close/monitor + prior buy/sell
+Spec: docs/superpowers/specs/2026-12-31-portfolio-close-monitor-design.md
+Tests: 45 passed
+## status
+## feat/develop_modules
+ M run.bat
+ M src/tradingbot/adapters/telegram.py
+ M src/tradingbot/cli/live.py
+ M src/tradingbot/runtime/live_bot.py
+?? .superpowers/
+?? docs/superpowers/plans/2026-12-31-buy-sell-close.md
+?? docs/superpowers/plans/2026-12-31-portfolio-close-monitor.md
+?? docs/superpowers/specs/2026-12-31-buy-sell-close-design.md
+?? docs/superpowers/specs/2026-12-31-portfolio-close-monitor-design.md
+?? src/tradingbot/runtime/portfolio.py
+?? tests/unit/test_close_active_trades.py
+?? tests/unit/test_live_cli.py
+?? tests/unit/test_market_signal.py
+?? tests/unit/test_portfolio.py
+?? tests/unit/test_telegram_commands.py
+
+## portfolio.py
+"""Pure helpers for portfolio close targets, trailing stops, and monitor commands."""
+
+from __future__ import annotations
+
+import logging
+import queue
+import sys
+import threading
+import time
+
+logger = logging.getLogger(__name__)
+
+_COMMAND_HELP = (
+    "Commands: list | sl ticket price | tp ticket price | "
+    "trail ticket points|off | close all|ticket|SYMBOL | quit"
+)
+_TELEGRAM_COMMANDS = ("/positions", "/sl", "/tp", "/trail", "/close", "/stopalgo")
+
+
+def _stdin_reader(pending: queue.Queue, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            line = sys.stdin.readline()
+        except OSError:
+            return
+        if line == "" or stop.is_set():
+            return
+        pending.put(line)
+
+
+class PortfolioManager:
+    def __init__(self, mt5_core):
+        self.mt5 = mt5_core
+        self.trails: dict[int, int] = {}
+        self._stop = False
+
+    def close_target(self, raw_target: str) -> dict:
+        kind, value = parse_close_target(raw_target)
+        positions = list(self.mt5.get_positions() or [])
+        selected = select_positions(positions, kind, value)
+        if kind == "ticket" and not selected:
+            return {"closed": [], "failed": [], "error": f"Ticket {value} not found"}
+        closed, failed = [], []
+        for pos in selected:
+            ok = self.mt5.close_position(pos.ticket, pos.symbol, float(pos.volume))
+            (closed if ok else failed).append(pos.ticket)
+            if ok:
+                self.trails.pop(pos.ticket, None)
+        return {"closed": closed, "failed": failed, "error": None}
+
+    def apply_trails(self) -> list[tuple[int, float]]:
+        positions = list(self.mt5.get_positions() or [])
+        open_tickets = {int(pos.ticket) for pos in positions}
+        for ticket in list(self.trails):
+            if ticket not in open_tickets:
+                self.trails.pop(ticket, None)
+        updated: list[tuple[int, float]] = []
+        for pos in positions:
+            ticket = int(pos.ticket)
+            points = self.trails.get(ticket)
+            if not points:
+                continue
+            tick = self.mt5.get_tick(pos.symbol)
+            info = self.mt5.get_symbol_info(pos.symbol)
+            if tick is None or info is None:
+                continue
+            point = float(getattr(info, "point", 0) or 0)
+            if point <= 0:
+                continue
+            new_sl = trail_candidate_sl(
+                side=int(pos.type),
+                bid=float(tick.bid),
+                ask=float(tick.ask),
+                point=point,
+                points=int(points),
+                current_sl=float(getattr(pos, "sl", 0) or 0),
+            )
+            if new_sl is None:
+                continue
+            digits = getattr(info, "digits", None)
+            if digits is not None:
+                new_sl = round(float(new_sl), int(digits))
+            tp = getattr(pos, "tp", None) or None
+            if self.mt5.modify_position(ticket, pos.symbol, stop_loss=new_sl, take_profit=tp):
+                updated.append((ticket, float(new_sl)))
+        return updated
+
+    def format_positions(self) -> str:
+        positions = list(self.mt5.get_positions() or [])
+        if not positions:
+            return "No open positions"
+        lines = ["ticket symbol side lots price sl tp profit"]
+        for pos in positions:
+            info = None
+            try:
+                info = self.mt5.get_symbol_info(pos.symbol)
+            except Exception:
+                logger.exception("symbol info failed for %s", getattr(pos, "symbol", ""))
+            digits = 5
+            if info is not None and getattr(info, "digits", None) is not None:
+                digits = int(info.digits)
+            side = "BUY" if int(getattr(pos, "type", 0) or 0) == 0 else "SELL"
+            price = getattr(pos, "price_open", None)
+            if price is None:
+                price = getattr(pos, "price_current", 0.0)
+            sl = float(getattr(pos, "sl", 0) or 0)
+            tp = float(getattr(pos, "tp", 0) or 0)
+            profit = float(getattr(pos, "profit", 0) or 0)
+            lots = float(getattr(pos, "volume", 0) or 0)
+            sl_text = f"{sl:.{digits}f}" if sl else "-"
+            tp_text = f"{tp:.{digits}f}" if tp else "-"
+            lines.append(
+                f"{int(pos.ticket)} {pos.symbol} {side} {lots:.2f} "
+                f"{float(price):.{digits}f} {sl_text} {tp_text} {profit:.2f}"
+            )
+        return "\n".join(lines)
+
+    def execute_command(self, cmd: dict) -> str:
+        kind = (cmd or {}).get("cmd")
+        if kind == "error":
+            message = (cmd or {}).get("message") or "bad command"
+            return f"{message}\n{_COMMAND_HELP}"
+        if kind == "list":
+            return self.format_positions()
+        if kind == "quit":
+            self._stop = True
+            return "Stopping monitor"
+        if kind == "trail":
+            ticket = int(cmd["ticket"])
+            points = int(cmd["points"])
+            if points <= 0:
+                self.trails.pop(ticket, None)
+                return f"Trail cleared for {ticket}"
+            self.trails[ticket] = points
+            return f"Trail set ticket {ticket} points {points}"
+        if kind in ("sl", "tp"):
+            return self._modify_sl_or_tp(kind, int(cmd["ticket"]), float(cmd["price"]))
+        if kind == "close":
+            result = self.close_target(str(cmd.get("target", "all")))
+            parts = []
+            if result.get("error"):
+                parts.append(f"Error: {result['error']}")
+            parts.append(f"Closed: {result.get('closed') or []}")
+            if result.get("failed"):
+                parts.append(f"Failed: {result['failed']}")
+            return " ".join(parts)
+        return f"unknown command\n{_COMMAND_HELP}"
+
+    def _find_position(self, ticket: int):
+        for pos in list(self.mt5.get_positions() or []):
+            if int(pos.ticket) == int(ticket):
+                return pos
+        return None
+
+    def _modify_sl_or_tp(self, kind: str, ticket: int, price: float) -> str:
+        pos = self._find_position(ticket)
+        if pos is None:
+            return f"Ticket {ticket} not found"
+        current_sl = getattr(pos, "sl", None) or None
+        current_tp = getattr(pos, "tp", None) or None
+        stop_loss = price if kind == "sl" else current_sl
+        take_profit = price if kind == "tp" else current_tp
+        ok = self.mt5.modify_position(
+            ticket,
+            pos.symbol,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+        )
+        if not ok:
+            logger.error("modify_position rejected ticket=%s %s=%s", ticket, kind, price)
+            return f"Failed to set {kind.upper()} on {ticket}"
+        return f"Updated {ticket} SL={stop_loss} TP={take_profit}"
+
+    def _register_telegram(self, telegram_bot, pending: queue.Queue) -> None:
+        def handler(message):
+            if isinstance(message, dict):
+                text = str(message.get("text") or "")
+            else:
+                text = str(message or "")
+            pending.put(text)
+
+        add = getattr(telegram_bot, "add_command_handler", None)
+        if callable(add):
+            for command in _TELEGRAM_COMMANDS:
+                add(command, handler)
+        start = getattr(telegram_bot, "start_listening", None)
+        if callable(start):
+            start()
+
+    def _reply_telegram(self, telegram_bot, line: str, reply: str) -> None:
+        if telegram_bot is None:
+            return
+        stripped = (line or "").strip()
+        if not stripped:
+            return
+        token = stripped.split(maxsplit=1)[0].lower()
+        if token not in {command.lower() for command in _TELEGRAM_COMMANDS}:
+            return
+        send = getattr(telegram_bot, "send_message", None)
+        if callable(send):
+            send(reply)
+
+    def run_monitor(self, telegram_bot=None, refresh_seconds: float = 3.0):
+        """Poll every open position, apply point trails, and serve console plus Telegram commands."""
+        pending: queue.Queue[str] = queue.Queue()
+        if telegram_bot is not None:
+            self._register_telegram(telegram_bot, pending)
+        stop_reader = threading.Event()
+        reader = threading.Thread(
+            target=_stdin_reader,
+            args=(pending, stop_reader),
+            daemon=True,
+        )
+        reader.start()
+        try:
+            while not self._stop:
+                while True:
+                    try:
+                        line = pending.get_nowait()
+                    except queue.Empty:
+                        break
+                    reply = self.execute_command(parse_portfolio_command(line))
+                    print(reply)
+                    self._reply_telegram(telegram_bot, line, reply)
+                try:
+                    self.apply_trails()
+                except Exception:
+                    logger.exception("apply_trails failed")
+                print(self.format_positions())
+                time.sleep(refresh_seconds)
+        except KeyboardInterrupt:
+            self._stop = True
+            logger.info("Monitor stopped by keyboard interrupt")
+        finally:
+            stop_reader.set()
+            if telegram_bot is not None:
+                stop = getattr(telegram_bot, "stop_listening", None)
+                if callable(stop):
+                    stop()
+
+
+def parse_close_target(raw: str, default_symbol: str | None = None) -> tuple[str, str | int | None]:
+    text = (raw or "").strip()
+    if not text:
+        if default_symbol:
+            return ("symbol", default_symbol)
+        return ("all", None)
+    if text.lower() == "all":
+        return ("all", None)
+    if text.lower().startswith("symbol:"):
+        symbol = text.split(":", 1)[1].strip()
+        return ("symbol", symbol or (default_symbol or ""))
+    if text.isdigit():
+        return ("ticket", int(text))
+    return ("symbol", text)
+
+
+def select_positions(positions: list, kind: str, value) -> list:
+    if kind == "all":
+        return list(positions)
+    if kind == "ticket":
+        ticket = int(value)
+        return [p for p in positions if int(p.ticket) == ticket]
+    if kind == "symbol":
+        symbol = str(value).casefold()
+        return [p for p in positions if str(p.symbol).casefold() == symbol]
+    return []
+
+
+def trail_candidate_sl(
+    *,
+    side: int,
+    bid: float,
+    ask: float,
+    point: float,
+    points: int,
+    current_sl: float,
+) -> float | None:
+    if points <= 0:
+        return None
+    distance = float(points) * float(point)
+    if side == 0:
+        candidate = float(bid) - distance
+        if current_sl <= 0 or candidate > current_sl:
+            return candidate
+        return None
+    if side == 1:
+        candidate = float(ask) + distance
+        if current_sl <= 0 or candidate < current_sl:
+            return candidate
+        return None
+    return None
+
+
+def parse_portfolio_command(line: str) -> dict:
+    text = (line or "").strip()
+    if text.startswith("/"):
+        text = text[1:].strip()
+    parts = text.split()
+    if not parts:
+        return {"cmd": "error", "message": "empty command"}
+    cmd = parts[0].lower()
+    cmd = {"positions": "list", "stopalgo": "quit"}.get(cmd, cmd)
+    if cmd in ("list", "quit"):
+        return {"cmd": cmd}
+    if cmd in ("sl", "tp"):
+        if len(parts) < 3:
+            return {"cmd": "error", "message": f"{cmd} needs ticket and price"}
+        try:
+            return {"cmd": cmd, "ticket": int(parts[1]), "price": float(parts[2])}
+        except ValueError:
+            return {"cmd": "error", "message": f"bad {cmd} arguments"}
+    if cmd == "trail":
+        if len(parts) < 3:
+            return {"cmd": "error", "message": "trail needs ticket and points"}
+        try:
+            ticket = int(parts[1])
+        except ValueError:
+            return {"cmd": "error", "message": "bad trail ticket"}
+        token = parts[2].lower()
+        if token in ("off", "0"):
+            return {"cmd": "trail", "ticket": ticket, "points": 0}
+        try:
+            points = int(parts[2])
+        except ValueError:
+            return {"cmd": "error", "message": "bad trail points"}
+        if points < 1:
+            return {"cmd": "error", "message": "trail points must be >= 1"}
+        return {"cmd": "trail", "ticket": ticket, "points": points}
+    if cmd == "close":
+        if len(parts) < 2:
+            target = "all"
+        else:
+            target = " ".join(parts[1:])
+            if target.lower() == "all":
+                target = "all"
+        return {"cmd": "close", "target": target}
+    return {"cmd": "error", "message": f"unknown command: {cmd}"}
+
+## live.py diff vs HEAD
+diff --git a/src/tradingbot/cli/live.py b/src/tradingbot/cli/live.py
+index 90e6fb4..2875beb 100644
+--- a/src/tradingbot/cli/live.py
++++ b/src/tradingbot/cli/live.py
+@@ -11,21 +11,37 @@ from dotenv import load_dotenv
+ 
+ from tradingbot.adapters.mt5 import MT5Core
+ from tradingbot.adapters.telegram import TelegramBot
+ from tradingbot.logging_config import setup_logging
+ from tradingbot.runtime.live_bot import LiveTradingBot
++from tradingbot.runtime.portfolio import PortfolioManager
+ 
+ load_dotenv()
+ logger = logging.getLogger(__name__)
+ 
+ 
++def side_to_direction(side: str) -> int:
++    """Map CLI side string to strategy direction (0 BUY, 1 SELL)."""
++    normalized = (side or "buy").strip().lower()
++    if normalized == "buy":
++        return 0
++    if normalized == "sell":
++        return 1
++    raise ValueError(f"Invalid side: {side!r} (expected buy|sell)")
++
++
+ def build_parser() -> argparse.ArgumentParser:
+     parser = argparse.ArgumentParser(
+         description="MT5 Live Trading System",
+         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+     )
+-    parser.add_argument("symbol", help="Trading symbol (e.g., BTCUSD, XAUUSD)")
++    parser.add_argument(
++        "symbol",
++        nargs="?",
++        default=None,
++        help="Trading symbol (e.g., BTCUSD, XAUUSD). Optional for --close/--monitor",
++    )
+     parser.add_argument("--risk", type=float, default=100.0, help="Risk amount per trade in dollars")
+     parser.add_argument("--atr-period", type=int, default=14, help="ATR calculation period")
+     parser.add_argument("--atr-min", type=float, default=1.75, help="Minimum ATR multiplier for entry")
+     parser.add_argument("--atr-max", type=float, default=4.0, help="Maximum ATR multiplier for entry")
+     parser.add_argument("--atr-sl", type=float, default=3.0, help="ATR multiplier for stop loss")
+@@ -40,55 +56,137 @@ def build_parser() -> argparse.ArgumentParser:
+         type=float,
+         default=None,
+         help="Fixed lot size (e.g. 0.01). If omitted, size from --risk and cap by free margin",
+     )
+     parser.add_argument(
++        "--side",
++        choices=("buy", "sell"),
++        default="buy",
++        help="Direction when opening immediately with --buy-now",
++    )
++    mode = parser.add_mutually_exclusive_group()
++    mode.add_argument(
+         "--buy-now",
+         action="store_true",
+-        help="Open a market BUY immediately, then monitor SL/TP in MT5",
++        help="Open a market order immediately (--side), then monitor SL/TP in MT5",
++    )
++    mode.add_argument(
++        "--close",
++        nargs="?",
++        const="",
++        default=None,
++        help="Close MT5 positions: all | ticket | SYMBOL (omit value to use positional symbol or all)",
+     )
++    mode.add_argument("--close-now", action="store_true", help="Alias for --close all")
++    mode.add_argument("--monitor", action="store_true", help="Watch portfolio; SL/TP/trail interactively")
+     return parser
+ 
+ 
++def _close_target_from_args(args: argparse.Namespace) -> str | None:
++    """Map --close / --close-now onto a portfolio close target."""
++    if args.close_now and not args.close:
++        return "all"
++    if args.close is not None:
++        return args.close if args.close != "" else (args.symbol or "all")
++    return None
++
++
++def _connect_portfolio(core: MT5Core, symbol: str | None) -> tuple[bool, str]:
++    """Symbol path uses trading preflight. No symbol: initialize and require a login."""
++    if symbol:
++        return core.ensure_trading_ready(symbol)
++    if not core.initialize():
++        return False, "MT5 initialize() failed — is MetaTrader 5 Desktop open and logged in?"
++    account = core.get_account_info()
++    if not account:
++        return False, "No account_info() — log into an account in MT5 Desktop"
++    return True, f"Ready | account logged in | balance={account.get('balance')}"
++
++
++def _print_close_summary(result: dict) -> None:
++    print(f"Closed: {result.get('closed') or []}")
++    print(f"Failed: {result.get('failed') or []}")
++    if result.get("error"):
++        print(f"Error: {result['error']}")
++
++
++def _close_exit_code(result: dict) -> int:
++    if result.get("error") or result.get("failed"):
++        return 1
++    return 0
++
++
+ def main(argv: list[str] | None = None) -> int:
+     setup_logging(logfile=os.getenv("LOG_FILE", "logs/trading.log"))
+     args = build_parser().parse_args(argv)
+ 
+     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+     if not bot_token or not chat_id:
+         logger.error("Missing TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env")
+         return 1
+ 
++    close_target = _close_target_from_args(args)
++    portfolio_mode = close_target is not None or args.monitor
+     logger.info(
+-        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | buy_now=%s",
++        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | side=%s | buy_now=%s | close_now=%s | close=%s | monitor=%s",
+         args.symbol,
+         args.timeframe,
+         args.risk,
+         args.lots,
++        args.side,
+         args.buy_now,
++        args.close_now,
++        close_target,
++        args.monitor,
+     )
++    if not portfolio_mode and not args.symbol:
++        logger.error("symbol required unless --close/--monitor")
++        return 1
++
+     telegram_bot = TelegramBot(bot_token, chat_id)
+     signal_params = {
+         "atr_period": args.atr_period,
+         "atr_multiplier_min": args.atr_min,
+         "atr_multiplier_max": args.atr_max,
+         "max_sma_distance_std": args.max_sma_std,
+     }
+     try:
+         core = MT5Core()
++        if portfolio_mode:
++            ready, reason = _connect_portfolio(core, args.symbol)
++            print("")
++            print("=" * 60)
++            print("MT5 PREFLIGHT")
++            print(reason)
++            print("=" * 60)
++            if not ready:
++                core.shutdown()
++                return 2
++            try:
++                pm = PortfolioManager(core)
++                if close_target is not None:
++                    result = pm.close_target(close_target)
++                    _print_close_summary(result)
++                    logger.info("Portfolio close %s | %s", close_target, result)
++                    return _close_exit_code(result)
++                pm.run_monitor(telegram_bot=telegram_bot)
++                return 0
++            finally:
++                core.shutdown()
++
+         ready, reason = core.ensure_trading_ready(args.symbol)
+         print("")
+         print("=" * 60)
+         print("MT5 PREFLIGHT")
+         print(reason)
+         if not ready:
+             print("")
+             print("NO ORDERS will reach MetaTrader until this is fixed.")
+             print("After enabling AutoTrading, re-run:")
+             lots_hint = f" {args.lots:g}" if args.lots is not None else " 0.01"
+-            print(f"  run.bat {args.symbol} {args.risk:g} {args.timeframe}{lots_hint}")
++            print(f"  run.bat {args.symbol} {args.risk:g} {args.timeframe}{lots_hint} buy")
+             print("=" * 60)
+             core.shutdown()
+             return 2
+         print("Connection OK — orders will appear under Toolbox → Trade")
+         if args.lots is not None:
+@@ -106,11 +204,11 @@ def main(argv: list[str] | None = None) -> int:
+             timeframe=args.timeframe,
+             telegram_bot=telegram_bot,
+             fixed_lots=args.lots,
+             **signal_params,
+         )
+-        bot.run(buy_now=args.buy_now)
++        bot.run(side=args.side, open_now=args.buy_now, close_now=False)
+         return 0
+     except KeyboardInterrupt:
+         logger.info("Bot stopped by user")
+         return 0
+     except Exception as e:
+
+## run.bat (tail invoke)
+echo Upgrading pip / setuptools...
+python -m pip install --upgrade pip setuptools wheel
+if errorlevel 1 (
+  echo Failed to upgrade pip.
+  pause
+  exit /b 1
+)
+
+echo Installing package + dependencies...
+python -m pip install -e ".[dev]"
+if errorlevel 1 (
+  echo Editable install failed; falling back to requirements.txt
+  python -m pip install -r requirements.txt
+  if errorlevel 1 (
+    echo Dependency install failed.
+    pause
+    exit /b 1
+  )
+)
+
+echo.
+if /I "!MODE!"=="monitor" (
+  echo Starting portfolio monitor...
+  python main.py --monitor
+) else if /I "!MODE!"=="close" (
+  echo Closing MT5 positions target=!CLOSE_TARGET! ...
+  python main.py --close !CLOSE_TARGET!
+) else if /I "!MODE!"=="sell" (
+  echo Opening SELL on !SYMBOL! ^(risk=!RISK!, tf=!TIMEFRAME!, lots=!LOTS!^) then monitoring...
+  python main.py !SYMBOL! --risk !RISK! --timeframe !TIMEFRAME! --lots !LOTS! --buy-now --side sell
+) else (
+  echo Opening BUY on !SYMBOL! ^(risk=!RISK!, tf=!TIMEFRAME!, lots=!LOTS!^) then monitoring...
+  python main.py !SYMBOL! --risk !RISK! --timeframe !TIMEFRAME! --lots !LOTS! --buy-now --side buy
+)
+set "EXITCODE=!ERRORLEVEL!"
+
+echo.
+if not "!EXITCODE!"=="0" echo Bot exited with code !EXITCODE!
+pause
+exit /b !EXITCODE!
+
+## telegram process_message
+    def process_message(self, message: Dict):
+        """Process incoming messages"""
+        if 'text' in message:
+            text = message['text'].strip()
+            chat_id = message['chat']['id']
+            
+            # Only respond to messages from the configured chat.
+            # Match the first whitespace-delimited token exactly so /stopalgo
+            # does not run the /start handler. The message keeps its full text.
+            if str(chat_id) == str(self.chat_id) and text:
+                token = text.split(maxsplit=1)[0].lower()
+                handler = None
+                for command, candidate in self.command_handlers.items():
+                    if command.lower() == token:
+                        handler = candidate
+                        break
+                if handler is not None:
+                    try:
+                        handler(message)
+                    except Exception as e:
+                        self.send_message(f"❌ Error executing command: {e}")
+    
+    def handle_start(self, message: Dict):
+        """Default start command handler"""
+        msg = "🤖 Bot is ready!\n\n"
+        msg += "Available commands:\n"
+        for command in self.command_handlers.keys():
+            msg += f"{command}\n"
+        self.send_message(msg)
+    
+    def handle_help(self, message: Dict):
+        """Default help command handler"""
+        msg = "📋 Available commands:\n"
+        for command in self.command_handlers.keys():
+            msg += f"{command}\n"
+        self.send_message(msg)
+    
+    def start_listening(self):
+        """Start listening for messages in a separate thread"""
+        if not self.listening:
+

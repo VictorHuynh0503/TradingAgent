@@ -1,0 +1,75 @@
+# Review package Task 4
+diff --git a/run.bat b/run.bat
+index eabb18c..c3c6214 100644
+--- a/run.bat
++++ b/run.bat
+@@ -1,14 +1,15 @@
+ @echo off
+ setlocal EnableExtensions EnableDelayedExpansion
+ cd /d "%~dp0"
+ 
+ echo Starting MT5 Trading Bot...
+-echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME] [LOTS]
+-echo Example: run.bat XAUUSD 100 M5 0.01
++echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME] [LOTS] [buy^|sell^|close]
++echo Example: run.bat XAUUSD 100 M5 0.01 sell
++echo.
++echo Modes: buy (default) opens market BUY; sell opens SELL; close flattens tracked trades.
+ echo.
+-echo This opens a market BUY immediately, then monitors SL/TP in MT5.
+ echo LOTS default 0.01 — raise only if your free margin allows it.
+ echo Prerequisites:
+ echo   1. MetaTrader 5 Desktop is open and logged in
+ echo   2. AutoTrading MUST be ON ^(green toolbar button^) — otherwise orders are blocked
+ echo   3. Tools -^> Options -^> Expert Advisors -^> Allow algorithmic trading
+@@ -27,15 +28,26 @@ set "TIMEFRAME=%~3"
+ if "%TIMEFRAME%"=="" set "TIMEFRAME=M5"
+ 
+ set "LOTS=%~4"
+ if "%LOTS%"=="" set "LOTS=0.01"
+ 
++set "MODE=%~5"
++if "%MODE%"=="" set "MODE=buy"
++set "MODE_OK="
++for %%A in (buy sell close) do if /I "!MODE!"=="%%A" set "MODE_OK=1"
++if not defined MODE_OK (
++  echo ERROR: Invalid mode "%MODE%". Use buy, sell, or close.
++  pause
++  exit /b 1
++)
++
+ echo Using:
+ echo   Symbol    = %SYMBOL%
+ echo   Risk      = %RISK%
+ echo   Timeframe = %TIMEFRAME%
+ echo   Lots      = %LOTS%
++echo   Mode      = %MODE%
+ echo.
+ 
+ REM Prefer Python 3.10-3.12 (MetaTrader5 does not support 3.13+)
+ set "PY_CMD="
+ py -3.12 -c "import sys" >nul 2>&1 && set "PY_CMD=py -3.12"
+@@ -114,12 +126,20 @@ if errorlevel 1 (
+     exit /b 1
+   )
+ )
+ 
+ echo.
+-echo Opening BUY on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
+-python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now
++if /I "%MODE%"=="close" (
++  echo Closing bot-tracked trades on %SYMBOL% ...
++  python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --close-now
++) else if /I "%MODE%"=="sell" (
++  echo Opening SELL on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
++  python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now --side sell
++) else (
++  echo Opening BUY on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
++  python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now --side buy
++)
+ set "EXITCODE=!ERRORLEVEL!"
+ 
+ echo.
+ if not "!EXITCODE!"=="0" echo Bot exited with code !EXITCODE!
+ pause
+

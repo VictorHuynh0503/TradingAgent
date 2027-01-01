@@ -4,6 +4,7 @@ Live trading bot - orchestrates all components
 Single responsibility: Live trading execution and management
 """
 
+import threading
 import time
 import logging
 from typing import Dict, Any, Optional
@@ -48,6 +49,7 @@ class LiveTradingBot:
         self.fixed_lots = fixed_lots
         self.running = False
         self.active_trades: Dict[int, Dict[str, Any]] = {}
+        self._trades_lock = threading.Lock()
         
         # Initialize core components
         self.mt5_core = MT5Core()
@@ -73,6 +75,7 @@ class LiveTradingBot:
 
         self.telegram_bot.add_command_handler('/tradestatus', self._handle_trade_status)
         self.telegram_bot.add_command_handler('/stopalgo', self._handle_stop_algo)
+        self.telegram_bot.add_command_handler('/close', self._handle_close)
         self.telegram_bot.add_command_handler('/balance', self._handle_balance)
         self.telegram_bot.add_command_handler('/trades', self._handle_active_trades)
         self.telegram_bot.add_command_handler('/status', self._handle_market_status)
@@ -80,15 +83,18 @@ class LiveTradingBot:
     
     def _handle_trade_status(self, message):
         """Handle /tradestatus command"""
+        with self._trades_lock:
+            tracked = list(self.active_trades.items())
+
         status = "🤖 Live Trading Bot Status\n\n"
         status += f"Symbol: {self.symbol}\n"
         status += f"Risk per Trade: ${self.risk_amount}\n"
         status += f"Status: {'🟢 Running' if self.running else '🔴 Stopped'}\n"
-        status += f"Active Trades: {len(self.active_trades)}\n"
+        status += f"Active Trades: {len(tracked)}\n"
         
-        if self.active_trades:
+        if tracked:
             status += "\n📊 Active Trades:\n"
-            for ticket, trade_info in self.active_trades.items():
+            for ticket, trade_info in tracked:
                 direction_emoji = "🔺" if trade_info['direction'] == 0 else "🔻"
                 direction_text = "BUY" if trade_info['direction'] == 0 else "SELL"
                 status += f"  #{ticket} {direction_emoji} {direction_text} - Stage: {trade_info['current_stage']}\n"
@@ -102,6 +108,48 @@ class LiveTradingBot:
             self.telegram_bot.send_message("🛑 Trading algorithm stopped by user command")
         else:
             self.telegram_bot.send_message("ℹ️ Trading algorithm is already stopped")
+
+    def close_active_trades(self) -> Dict[str, Any]:
+        """Flatten all bot-tracked positions for this symbol. Does not touch untracked MT5 positions."""
+        closed: list[int] = []
+        failed: list[int] = []
+        # Hold the lock across snapshot, close, and pop. Releasing it around
+        # close_position would let monitor_trades close or drop the same ticket.
+        with self._trades_lock:
+            if not self.active_trades:
+                empty = True
+            else:
+                empty = False
+                for ticket, trade_info in list(self.active_trades.items()):
+                    volume = float(trade_info.get("remaining_lot_size") or 0.0)
+                    ok = self.mt5_core.close_position(ticket, self.symbol, volume)
+                    if ok:
+                        closed.append(ticket)
+                        self.active_trades.pop(ticket, None)
+                    else:
+                        failed.append(ticket)
+                        logger.error("Failed to close tracked ticket %s on %s", ticket, self.symbol)
+
+        if empty:
+            msg = f"ℹ️ No bot-tracked trades to close on {self.symbol}"
+            logger.info(msg)
+            if self.telegram_bot:
+                self.telegram_bot.send_message(msg)
+            return {"closed": [], "failed": [], "skipped_empty": True}
+
+        summary = (
+            f"🛑 Close done on {self.symbol}\n"
+            f"Closed: {closed or 'none'}\n"
+            f"Failed: {failed or 'none'}"
+        )
+        logger.info(summary.replace("\n", " | "))
+        if self.telegram_bot:
+            self.telegram_bot.send_message(summary)
+        return {"closed": closed, "failed": failed, "skipped_empty": False}
+
+    def _handle_close(self, message):
+        """Handle /close — flatten bot-tracked trades immediately."""
+        self.close_active_trades()
     
     def _handle_balance(self, message):
         """Handle /balance command"""
@@ -118,7 +166,9 @@ class LiveTradingBot:
     
     def _handle_active_trades(self, message):
         """Handle /trades command"""
-        if not self.active_trades:
+        with self._trades_lock:
+            tracked = [(ticket, dict(info)) for ticket, info in self.active_trades.items()]
+        if not tracked:
             self.telegram_bot.send_message("📊 No active trades")
             return
         
@@ -127,7 +177,7 @@ class LiveTradingBot:
         
         msg = "📊 Active Trades Details:\n\n"
         
-        for ticket, trade_info in self.active_trades.items():
+        for ticket, trade_info in tracked:
             direction_emoji = "🔺" if trade_info['direction'] == 0 else "🔻"
             direction_text = "BUY" if trade_info['direction'] == 0 else "SELL"
             
@@ -168,12 +218,15 @@ class LiveTradingBot:
         """Check for trading signals"""
         return self.signal_analyzer.check_atr_signal(self.symbol)
 
-    def build_market_buy_signal(self) -> Dict[str, Any]:
-        """Build a BUY entry from current MT5 market data (no ATR filter wait)."""
+    def build_market_signal(self, direction: int) -> Dict[str, Any]:
+        """Build a market entry from current MT5 data (no ATR filter wait). direction: 0 BUY, 1 SELL."""
+        if direction not in (0, 1):
+            raise ValueError(f"Invalid direction: {direction}")
+
         tf = self.mt5_core.resolve_timeframe(self.timeframe)
         df = self.mt5_core.get_price_data(self.symbol, timeframe=tf, count=100)
         if df is None or len(df) < 20:
-            raise RuntimeError(f"Not enough price data for {self.symbol} to open BUY")
+            raise RuntimeError(f"Not enough price data for {self.symbol} to open trade")
 
         atr = self.mt5_core.calculate_atr(df, period=14)
         if atr is None or atr <= 0:
@@ -190,10 +243,10 @@ class LiveTradingBot:
         if candle_range <= 0:
             candle_range = float(atr) * 0.25
 
-        entry_price = float(tick.ask)
+        entry_price = float(tick.ask if direction == 0 else tick.bid)
         return {
             "symbol": self.symbol,
-            "direction": 0,  # BUY
+            "direction": direction,
             "time": last["time"],
             "entry_price": entry_price,
             "signal_candle_open": candle_open,
@@ -205,21 +258,28 @@ class LiveTradingBot:
             "sma_distance_std": 0.0,
         }
 
-    def open_buy_and_track(self) -> bool:
-        """Place a market BUY now and register it for monitor_trades()."""
-        signal = self.build_market_buy_signal()
+    def build_market_buy_signal(self) -> Dict[str, Any]:
+        return self.build_market_signal(0)
+
+    def open_and_track(self, direction: int) -> bool:
+        side = "BUY" if direction == 0 else "SELL"
+        signal = self.build_market_signal(direction)
         logger.info(
-            "Opening immediate BUY on %s @ %s (risk=$%.2f)",
+            "Opening immediate %s on %s @ %s (risk=$%.2f)",
+            side,
             self.symbol,
             signal["entry_price"],
             self.risk_amount,
         )
         if self.telegram_bot:
             self.telegram_bot.send_message(
-                f"🛒 Opening market BUY on {self.symbol} @ {signal['entry_price']} "
+                f"🛒 Opening market {side} on {self.symbol} @ {signal['entry_price']} "
                 f"(risk ${self.risk_amount})"
             )
         return self.execute_trade(signal)
+
+    def open_buy_and_track(self) -> bool:
+        return self.open_and_track(0)
     
     def execute_trade(self, signal: Dict[str, Any]) -> bool:
         """Execute a trade based on signal"""
@@ -319,23 +379,24 @@ class LiveTradingBot:
                 actual_entry = result.price or entry_price
                 filled_volume = getattr(result, "volume", None) or lot_size
 
-                self.active_trades[ticket] = {
-                    'direction': direction,
-                    'entry_price': actual_entry,
-                    'original_lot_size': filled_volume,
-                    'remaining_lot_size': filled_volume,
-                    'stop_loss': stop_loss,
-                    'tp_1': tp_1,
-                    'tp_2': tp_2,
-                    'tp_3': tp_3,
-                    'tp_4': tp_4,
-                    'current_stage': 0,
-                    'tp_1_hit': False,
-                    'tp_2_hit': False,
-                    'tp_3_hit': False,
-                    'tp_4_hit': False,
-                    'signal_info': signal,
-                }
+                with self._trades_lock:
+                    self.active_trades[ticket] = {
+                        'direction': direction,
+                        'entry_price': actual_entry,
+                        'original_lot_size': filled_volume,
+                        'remaining_lot_size': filled_volume,
+                        'stop_loss': stop_loss,
+                        'tp_1': tp_1,
+                        'tp_2': tp_2,
+                        'tp_3': tp_3,
+                        'tp_4': tp_4,
+                        'current_stage': 0,
+                        'tp_1_hit': False,
+                        'tp_2_hit': False,
+                        'tp_3_hit': False,
+                        'tp_4_hit': False,
+                        'signal_info': signal,
+                    }
 
                 # Ensure SL is on the position (visible on chart) if not set by deal
                 self.mt5_core.modify_position(ticket, self.symbol, stop_loss, None)
@@ -401,10 +462,11 @@ class LiveTradingBot:
     
     def monitor_trades(self):
         """Monitor active trades for TP/SL hits"""
-        if not self.active_trades:
-            return
-        
-        # Get current price
+        with self._trades_lock:
+            if not self.active_trades:
+                return
+
+        # Price fetch stays outside the lock (network); the pass below does not.
         tick_data = self.mt5_core.get_price_data(self.symbol, count=1)
         if tick_data is None or tick_data.empty:
             return
@@ -412,66 +474,68 @@ class LiveTradingBot:
         current_price = tick_data.iloc[-1]['close']
         
         trades_to_remove = []
-        
-        for ticket, trade_info in self.active_trades.items():
-            # Check if position still exists
-            positions = self.mt5_core.get_positions(self.symbol)
-            position_exists = any(pos.ticket == ticket for pos in positions)
-            
-            if not position_exists:
-                trades_to_remove.append(ticket)
-                if self.telegram_bot:
-                    direction_text = "BUY" if trade_info['direction'] == 0 else "SELL"
-                    msg = f"🛑 TRADE CLOSED #{ticket}\n"
-                    msg += f"Reason: Stop Loss Hit\n"
-                    msg += f"Direction: {direction_text}"
-                    self.telegram_bot.send_message(msg)
-                continue
-            
-            direction = trade_info['direction']
-            
-            # Check TP/SL levels
-            if direction == 0:  # BUY trade
-                # Check stop loss (below entry)
-                if current_price <= trade_info['stop_loss']:
-                    self._handle_sl_hit(ticket, trade_info, current_price)
+
+        # Hold the lock for the whole pass, including position checks and pops.
+        # /close runs on the Telegram thread and must not resize this dict mid-iteration.
+        with self._trades_lock:
+            for ticket, trade_info in list(self.active_trades.items()):
+                # Check if position still exists
+                positions = self.mt5_core.get_positions(self.symbol)
+                position_exists = any(pos.ticket == ticket for pos in positions)
+
+                if not position_exists:
                     trades_to_remove.append(ticket)
+                    if self.telegram_bot:
+                        direction_text = "BUY" if trade_info['direction'] == 0 else "SELL"
+                        msg = f"🛑 TRADE CLOSED #{ticket}\n"
+                        msg += f"Reason: Stop Loss Hit\n"
+                        msg += f"Direction: {direction_text}"
+                        self.telegram_bot.send_message(msg)
                     continue
-                
-                # Check TP levels (above entry)
-                if not trade_info['tp_1_hit'] and current_price >= trade_info['tp_1']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 1)
-                elif trade_info['tp_1_hit'] and not trade_info['tp_2_hit'] and current_price >= trade_info['tp_2']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 2)
-                elif trade_info['tp_2_hit'] and not trade_info['tp_3_hit'] and current_price >= trade_info['tp_3']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 3)
-                    trades_to_remove.append(ticket)
-                elif trade_info['tp_3_hit'] and not trade_info['tp_4_hit'] and current_price >= trade_info['tp_4']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 4)
-                    trades_to_remove.append(ticket)
-                    
-            else:  # SELL trade
-                # Check stop loss (above entry)
-                if current_price >= trade_info['stop_loss']:
-                    self._handle_sl_hit(ticket, trade_info, current_price)
-                    trades_to_remove.append(ticket)
-                    continue
-                
-                # Check TP levels (below entry)
-                if not trade_info['tp_1_hit'] and current_price <= trade_info['tp_1']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 1)
-                elif trade_info['tp_1_hit'] and not trade_info['tp_2_hit'] and current_price <= trade_info['tp_2']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 2)
-                elif trade_info['tp_2_hit'] and not trade_info['tp_3_hit'] and current_price <= trade_info['tp_3']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 3)
-                    trades_to_remove.append(ticket)
-                elif trade_info['tp_3_hit'] and not trade_info['tp_4_hit'] and current_price <= trade_info['tp_4']:
-                    self._handle_tp_hit(ticket, trade_info, current_price, 4)
-                    trades_to_remove.append(ticket)
-        
-        # Remove completed trades
-        for ticket in trades_to_remove:
-            self.active_trades.pop(ticket, None)
+
+                direction = trade_info['direction']
+
+                # Check TP/SL levels
+                if direction == 0:  # BUY trade
+                    # Check stop loss (below entry)
+                    if current_price <= trade_info['stop_loss']:
+                        self._handle_sl_hit(ticket, trade_info, current_price)
+                        trades_to_remove.append(ticket)
+                        continue
+
+                    # Check TP levels (above entry)
+                    if not trade_info['tp_1_hit'] and current_price >= trade_info['tp_1']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 1)
+                    elif trade_info['tp_1_hit'] and not trade_info['tp_2_hit'] and current_price >= trade_info['tp_2']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 2)
+                    elif trade_info['tp_2_hit'] and not trade_info['tp_3_hit'] and current_price >= trade_info['tp_3']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 3)
+                        trades_to_remove.append(ticket)
+                    elif trade_info['tp_3_hit'] and not trade_info['tp_4_hit'] and current_price >= trade_info['tp_4']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 4)
+                        trades_to_remove.append(ticket)
+
+                else:  # SELL trade
+                    # Check stop loss (above entry)
+                    if current_price >= trade_info['stop_loss']:
+                        self._handle_sl_hit(ticket, trade_info, current_price)
+                        trades_to_remove.append(ticket)
+                        continue
+
+                    # Check TP levels (below entry)
+                    if not trade_info['tp_1_hit'] and current_price <= trade_info['tp_1']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 1)
+                    elif trade_info['tp_1_hit'] and not trade_info['tp_2_hit'] and current_price <= trade_info['tp_2']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 2)
+                    elif trade_info['tp_2_hit'] and not trade_info['tp_3_hit'] and current_price <= trade_info['tp_3']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 3)
+                        trades_to_remove.append(ticket)
+                    elif trade_info['tp_3_hit'] and not trade_info['tp_4_hit'] and current_price <= trade_info['tp_4']:
+                        self._handle_tp_hit(ticket, trade_info, current_price, 4)
+                        trades_to_remove.append(ticket)
+
+            for ticket in trades_to_remove:
+                self.active_trades.pop(ticket, None)
     
     def _handle_sl_hit(self, ticket: int, trade_info: Dict[str, Any], current_price: float):
         """Handle stop loss hit"""
@@ -560,19 +624,29 @@ class LiveTradingBot:
         except Exception as e:
             logger.error(f"Error handling TP{tp_level}: {e}", exc_info=True)
     
-    def run(self, buy_now: bool = False):
-        """Main trading loop — places real MT5 market orders you can watch live.
+    def run(self, buy_now: bool = False, *, side: str = "buy", open_now: bool = False, close_now: bool = False):
+        """Main loop. open_now opens one market order for side; close_now flattens tracked trades and returns.
 
-        buy_now: open one market BUY immediately, then monitor SL/TP stages.
+        buy_now: legacy alias for open_now with side buy (if side not overridden by caller).
         """
+        if buy_now:
+            open_now = True
         ready, reason = self.mt5_core.ensure_trading_ready(self.symbol)
         if not ready:
             raise RuntimeError(reason)
         logger.info("Starting live trading for %s | %s", self.symbol, reason)
 
+        if close_now:
+            self.close_active_trades()
+            self.cleanup()
+            return
+
+        direction = 0 if (side or "buy").lower() == "buy" else 1
+        side_text = "BUY" if direction == 0 else "SELL"
+
         if self.telegram_bot:
             self.telegram_bot.start_listening()
-            mode = "BUY now + monitor" if buy_now else "wait for ATR signals"
+            mode = f"{side_text} now + monitor" if open_now else "wait for ATR signals"
             self.telegram_bot.send_message(
                 f"🤖 Live Trading Bot Started!\n"
                 f"Symbol: {self.symbol}\n"
@@ -580,20 +654,21 @@ class LiveTradingBot:
                 f"Mode: {mode}\n"
                 f"Strategy: ATR Multi-Stage TP\n"
                 f"Watch MT5 → Toolbox → Trade\n\n"
-                f"Commands: /tradestatus, /stopalgo, /balance, /trades, /status"
+                f"Commands: /tradestatus, /stopalgo, /close, /balance, /trades, /status"
             )
 
         self.running = True
 
         try:
-            if buy_now:
-                if not self.open_buy_and_track():
+            if open_now:
+                if not self.open_and_track(direction):
                     raise RuntimeError(
-                        f"Failed to open BUY on {self.symbol}. "
+                        f"Failed to open {side_text} on {self.symbol}. "
                         "Check MT5 AutoTrading, symbol name, and logs/trading.log"
                     )
                 logger.info(
-                    "BUY is live in MT5. Monitoring every 5s — watch Toolbox → Trade."
+                    "%s is live in MT5. Monitoring every 5s — watch Toolbox → Trade.",
+                    side_text,
                 )
 
             while self.running:
@@ -605,7 +680,7 @@ class LiveTradingBot:
                     time.sleep(30)
                     continue
 
-                if not buy_now and not self.active_trades:
+                if not open_now and not self.active_trades:
                     signal = self.check_for_signals()
                     if signal:
                         direction_text = "BUY" if signal["direction"] == 0 else "SELL"

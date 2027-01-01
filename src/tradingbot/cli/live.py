@@ -13,9 +13,20 @@ from tradingbot.adapters.mt5 import MT5Core
 from tradingbot.adapters.telegram import TelegramBot
 from tradingbot.logging_config import setup_logging
 from tradingbot.runtime.live_bot import LiveTradingBot
+from tradingbot.runtime.portfolio import PortfolioManager
 
 load_dotenv()
 logger = logging.getLogger(__name__)
+
+
+def side_to_direction(side: str) -> int:
+    """Map CLI side string to strategy direction (0 BUY, 1 SELL)."""
+    normalized = (side or "buy").strip().lower()
+    if normalized == "buy":
+        return 0
+    if normalized == "sell":
+        return 1
+    raise ValueError(f"Invalid side: {side!r} (expected buy|sell)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,7 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="MT5 Live Trading System",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("symbol", help="Trading symbol (e.g., BTCUSD, XAUUSD)")
+    parser.add_argument(
+        "symbol",
+        nargs="?",
+        default=None,
+        help="Trading symbol (e.g., BTCUSD, XAUUSD). Optional for --close/--monitor",
+    )
     parser.add_argument("--risk", type=float, default=100.0, help="Risk amount per trade in dollars")
     parser.add_argument("--atr-period", type=int, default=14, help="ATR calculation period")
     parser.add_argument("--atr-min", type=float, default=1.75, help="Minimum ATR multiplier for entry")
@@ -42,11 +58,61 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fixed lot size (e.g. 0.01). If omitted, size from --risk and cap by free margin",
     )
     parser.add_argument(
+        "--side",
+        choices=("buy", "sell"),
+        default="buy",
+        help="Direction when opening immediately with --buy-now",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--buy-now",
         action="store_true",
-        help="Open a market BUY immediately, then monitor SL/TP in MT5",
+        help="Open a market order immediately (--side), then monitor SL/TP in MT5",
     )
+    mode.add_argument(
+        "--close",
+        nargs="?",
+        const="",
+        default=None,
+        help="Close MT5 positions: all | ticket | SYMBOL (omit value to use positional symbol or all)",
+    )
+    mode.add_argument("--close-now", action="store_true", help="Alias for --close all")
+    mode.add_argument("--monitor", action="store_true", help="Watch portfolio; SL/TP/trail interactively")
     return parser
+
+
+def _close_target_from_args(args: argparse.Namespace) -> str | None:
+    """Map --close / --close-now onto a portfolio close target."""
+    if args.close_now and not args.close:
+        return "all"
+    if args.close is not None:
+        return args.close if args.close != "" else (args.symbol or "all")
+    return None
+
+
+def _connect_portfolio(core: MT5Core, symbol: str | None) -> tuple[bool, str]:
+    """Symbol path uses trading preflight. No symbol: initialize and require a login."""
+    if symbol:
+        return core.ensure_trading_ready(symbol)
+    if not core.initialize():
+        return False, "MT5 initialize() failed — is MetaTrader 5 Desktop open and logged in?"
+    account = core.get_account_info()
+    if not account:
+        return False, "No account_info() — log into an account in MT5 Desktop"
+    return True, f"Ready | account logged in | balance={account.get('balance')}"
+
+
+def _print_close_summary(result: dict) -> None:
+    print(f"Closed: {result.get('closed') or []}")
+    print(f"Failed: {result.get('failed') or []}")
+    if result.get("error"):
+        print(f"Error: {result['error']}")
+
+
+def _close_exit_code(result: dict) -> int:
+    if result.get("error") or result.get("failed"):
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -59,14 +125,24 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Missing TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env")
         return 1
 
+    close_target = _close_target_from_args(args)
+    portfolio_mode = close_target is not None or args.monitor
     logger.info(
-        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | buy_now=%s",
+        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | side=%s | buy_now=%s | close_now=%s | close=%s | monitor=%s",
         args.symbol,
         args.timeframe,
         args.risk,
         args.lots,
+        args.side,
         args.buy_now,
+        args.close_now,
+        close_target,
+        args.monitor,
     )
+    if not portfolio_mode and not args.symbol:
+        logger.error("symbol required unless --close/--monitor")
+        return 1
+
     telegram_bot = TelegramBot(bot_token, chat_id)
     signal_params = {
         "atr_period": args.atr_period,
@@ -76,6 +152,28 @@ def main(argv: list[str] | None = None) -> int:
     }
     try:
         core = MT5Core()
+        if portfolio_mode:
+            ready, reason = _connect_portfolio(core, args.symbol)
+            print("")
+            print("=" * 60)
+            print("MT5 PREFLIGHT")
+            print(reason)
+            print("=" * 60)
+            if not ready:
+                core.shutdown()
+                return 2
+            try:
+                pm = PortfolioManager(core)
+                if close_target is not None:
+                    result = pm.close_target(close_target)
+                    _print_close_summary(result)
+                    logger.info("Portfolio close %s | %s", close_target, result)
+                    return _close_exit_code(result)
+                pm.run_monitor(telegram_bot=telegram_bot)
+                return 0
+            finally:
+                core.shutdown()
+
         ready, reason = core.ensure_trading_ready(args.symbol)
         print("")
         print("=" * 60)
@@ -86,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
             print("NO ORDERS will reach MetaTrader until this is fixed.")
             print("After enabling AutoTrading, re-run:")
             lots_hint = f" {args.lots:g}" if args.lots is not None else " 0.01"
-            print(f"  run.bat {args.symbol} {args.risk:g} {args.timeframe}{lots_hint}")
+            print(f"  run.bat {args.symbol} {args.risk:g} {args.timeframe}{lots_hint} buy")
             print("=" * 60)
             core.shutdown()
             return 2
@@ -108,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             fixed_lots=args.lots,
             **signal_params,
         )
-        bot.run(buy_now=args.buy_now)
+        bot.run(side=args.side, open_now=args.buy_now, close_now=False)
         return 0
     except KeyboardInterrupt:
         logger.info("Bot stopped by user")

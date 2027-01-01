@@ -1,0 +1,136 @@
+# Review package Task 2
+HEAD: working tree
+## git diff --stat live_bot.py
+ src/tradingbot/runtime/live_bot.py | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+## git diff -U10 live_bot.py (close-related hunks context)
+diff --git a/src/tradingbot/runtime/live_bot.py b/src/tradingbot/runtime/live_bot.py
+index cad109e..0c0eac7 100644
+--- a/src/tradingbot/runtime/live_bot.py
++++ b/src/tradingbot/runtime/live_bot.py
+@@ -66,20 +66,21 @@ class LiveTradingBot:
+         logger.info(reason)
+         logger.info(f"Live Trading Bot initialized for {symbol}")
+     
+     def _setup_telegram_commands(self):
+         """Setup trading-specific Telegram commands"""
+         if not self.telegram_bot:
+             return
+ 
+         self.telegram_bot.add_command_handler('/tradestatus', self._handle_trade_status)
+         self.telegram_bot.add_command_handler('/stopalgo', self._handle_stop_algo)
++        self.telegram_bot.add_command_handler('/close', self._handle_close)
+         self.telegram_bot.add_command_handler('/balance', self._handle_balance)
+         self.telegram_bot.add_command_handler('/trades', self._handle_active_trades)
+         self.telegram_bot.add_command_handler('/status', self._handle_market_status)
+         self.telegram_bot.add_command_handler('/charts', self._handle_charts)
+     
+     def _handle_trade_status(self, message):
+         """Handle /tradestatus command"""
+         status = "🤖 Live Trading Bot Status\n\n"
+         status += f"Symbol: {self.symbol}\n"
+         status += f"Risk per Trade: ${self.risk_amount}\n"
+@@ -95,20 +96,55 @@ class LiveTradingBot:
+         
+         self.telegram_bot.send_message(status)
+ 
+     def _handle_stop_algo(self, message):
+         """Handle /stopalgo command"""
+         if self.running:
+             self.running = False
+             self.telegram_bot.send_message("🛑 Trading algorithm stopped by user command")
+         else:
+             self.telegram_bot.send_message("ℹ️ Trading algorithm is already stopped")
++
++    def close_active_trades(self) -> Dict[str, Any]:
++        """Flatten all bot-tracked positions for this symbol. Does not touch untracked MT5 positions."""
++        if not self.active_trades:
++            msg = f"ℹ️ No bot-tracked trades to close on {self.symbol}"
++            logger.info(msg)
++            if self.telegram_bot:
++                self.telegram_bot.send_message(msg)
++            return {"closed": [], "failed": [], "skipped_empty": True}
++
++        closed: list[int] = []
++        failed: list[int] = []
++        for ticket, trade_info in list(self.active_trades.items()):
++            volume = float(trade_info.get("remaining_lot_size") or 0.0)
++            ok = self.mt5_core.close_position(ticket, self.symbol, volume)
++            if ok:
++                closed.append(ticket)
++                self.active_trades.pop(ticket, None)
++            else:
++                failed.append(ticket)
++                logger.error("Failed to close tracked ticket %s on %s", ticket, self.symbol)
++
++        summary = (
++            f"🛑 Close done on {self.symbol}\n"
++            f"Closed: {closed or 'none'}\n"
++            f"Failed: {failed or 'none'}"
++        )
++        logger.info(summary.replace("\n", " | "))
++        if self.telegram_bot:
++            self.telegram_bot.send_message(summary)
++        return {"closed": closed, "failed": failed, "skipped_empty": False}
++
++    def _handle_close(self, message):
++        """Handle /close — flatten bot-tracked trades immediately."""
++        self.close_active_trades()
+     
+     def _handle_balance(self, message):
+         """Handle /balance command"""
+         account_info = self.mt5_core.get_account_info()
+         if account_info:
+             msg = f"💰 Account Info:\n"
+             msg += f"Balance: ${account_info['balance']:.2f}\n"
+             msg += f"Equity: ${account_info['equity']:.2f}\n"
+             msg += f"Margin: ${account_info['margin']:.2f}\n"
+             msg += f"Free Margin: ${account_info['free_margin']:.2f}"
+
+## NEW FILE tests/unit/test_close_active_trades.py
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from tradingbot.runtime.live_bot import LiveTradingBot
+
+
+def _bot_stub():
+    """Minimal LiveTradingBot-shaped object without MT5 __init__."""
+    bot = LiveTradingBot.__new__(LiveTradingBot)
+    bot.symbol = "XAUUSD"
+    bot.active_trades = {}
+    bot.mt5_core = MagicMock()
+    bot.telegram_bot = MagicMock()
+    bot.running = True
+    return bot
+
+
+def test_close_active_trades_empty():
+    bot = _bot_stub()
+    result = bot.close_active_trades()
+    assert result["skipped_empty"] is True
+    assert result["closed"] == []
+    assert result["failed"] == []
+    bot.mt5_core.close_position.assert_not_called()
+    bot.telegram_bot.send_message.assert_called()  # notifies nothing to close
+
+
+def test_close_active_trades_success_and_failure():
+    bot = _bot_stub()
+    bot.active_trades = {
+        101: {"direction": 0, "remaining_lot_size": 0.02},
+        102: {"direction": 1, "remaining_lot_size": 0.01},
+    }
+
+    def close_side_effect(ticket, symbol, volume):
+        return ticket == 101
+
+    bot.mt5_core.close_position.side_effect = close_side_effect
+    result = bot.close_active_trades()
+    assert result["closed"] == [101]
+    assert result["failed"] == [102]
+    assert result["skipped_empty"] is False
+    assert 101 not in bot.active_trades
+    assert 102 in bot.active_trades  # failed stays tracked
+
