@@ -1,0 +1,557 @@
+# Final branch review package — buy-sell-close
+MERGE_BASE/feature start: 39b01b17633e7b7f8fd4b71895a1e0053d2e4757
+HEAD: working tree (uncommitted)
+
+## Minor findings from per-task reviews
+- Task1: side_to_direction ValueError path untested
+- Task2: unused SimpleNamespace import (plan-mandated); volume 0.0 if missing remaining_lot_size
+- Task3: run() open/close paths not unit-tested; non-buy side string maps to SELL
+
+## git status
+## feat/develop_modules
+ M run.bat
+ M src/tradingbot/cli/live.py
+ M src/tradingbot/runtime/live_bot.py
+?? .superpowers/
+?? docs/superpowers/plans/2026-12-31-buy-sell-close.md
+?? docs/superpowers/specs/2026-12-31-buy-sell-close-design.md
+?? tests/unit/test_close_active_trades.py
+?? tests/unit/test_live_cli.py
+?? tests/unit/test_market_signal.py
+
+## diff --stat
+ run.bat                            | 30 ++++++++++--
+ src/tradingbot/cli/live.py         | 32 +++++++++++--
+ src/tradingbot/runtime/live_bot.py | 97 ++++++++++++++++++++++++++++++--------
+ 3 files changed, 130 insertions(+), 29 deletions(-)
+
+## diff live.py
+diff --git a/src/tradingbot/cli/live.py b/src/tradingbot/cli/live.py
+index 90e6fb4..7683f60 100644
+--- a/src/tradingbot/cli/live.py
++++ b/src/tradingbot/cli/live.py
+@@ -15,12 +15,22 @@ from tradingbot.logging_config import setup_logging
+ from tradingbot.runtime.live_bot import LiveTradingBot
+ 
+ load_dotenv()
+ logger = logging.getLogger(__name__)
+ 
+ 
++def side_to_direction(side: str) -> int:
++    """Map CLI side string to strategy direction (0 BUY, 1 SELL)."""
++    normalized = (side or "buy").strip().lower()
++    if normalized == "buy":
++        return 0
++    if normalized == "sell":
++        return 1
++    raise ValueError(f"Invalid side: {side!r} (expected buy|sell)")
++
++
+ def build_parser() -> argparse.ArgumentParser:
+     parser = argparse.ArgumentParser(
+         description="MT5 Live Trading System",
+         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+     )
+     parser.add_argument("symbol", help="Trading symbol (e.g., BTCUSD, XAUUSD)")
+@@ -39,15 +49,27 @@ def build_parser() -> argparse.ArgumentParser:
+         "--lots",
+         type=float,
+         default=None,
+         help="Fixed lot size (e.g. 0.01). If omitted, size from --risk and cap by free margin",
+     )
+     parser.add_argument(
++        "--side",
++        choices=("buy", "sell"),
++        default="buy",
++        help="Direction when opening immediately with --buy-now",
++    )
++    mode = parser.add_mutually_exclusive_group()
++    mode.add_argument(
+         "--buy-now",
+         action="store_true",
+-        help="Open a market BUY immediately, then monitor SL/TP in MT5",
++        help="Open a market order immediately (--side), then monitor SL/TP in MT5",
++    )
++    mode.add_argument(
++        "--close-now",
++        action="store_true",
++        help="Close bot-tracked active trades for symbol and exit",
+     )
+     return parser
+ 
+ 
+ def main(argv: list[str] | None = None) -> int:
+     setup_logging(logfile=os.getenv("LOG_FILE", "logs/trading.log"))
+@@ -57,18 +79,20 @@ def main(argv: list[str] | None = None) -> int:
+     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+     if not bot_token or not chat_id:
+         logger.error("Missing TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env")
+         return 1
+ 
+     logger.info(
+-        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | buy_now=%s",
++        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | side=%s | buy_now=%s | close_now=%s",
+         args.symbol,
+         args.timeframe,
+         args.risk,
+         args.lots,
++        args.side,
+         args.buy_now,
++        args.close_now,
+     )
+     telegram_bot = TelegramBot(bot_token, chat_id)
+     signal_params = {
+         "atr_period": args.atr_period,
+         "atr_multiplier_min": args.atr_min,
+         "atr_multiplier_max": args.atr_max,
+@@ -83,13 +107,13 @@ def main(argv: list[str] | None = None) -> int:
+         print(reason)
+         if not ready:
+             print("")
+             print("NO ORDERS will reach MetaTrader until this is fixed.")
+             print("After enabling AutoTrading, re-run:")
+             lots_hint = f" {args.lots:g}" if args.lots is not None else " 0.01"
+-            print(f"  run.bat {args.symbol} {args.risk:g} {args.timeframe}{lots_hint}")
++            print(f"  run.bat {args.symbol} {args.risk:g} {args.timeframe}{lots_hint} buy")
+             print("=" * 60)
+             core.shutdown()
+             return 2
+         print("Connection OK — orders will appear under Toolbox → Trade")
+         if args.lots is not None:
+             print(f"Lot size: {args.lots} (fixed, margin-capped)")
+@@ -105,13 +129,13 @@ def main(argv: list[str] | None = None) -> int:
+             tp_multipliers=(args.tp1_mult, args.tp2_mult, args.tp3_mult, args.tp4_mult),
+             timeframe=args.timeframe,
+             telegram_bot=telegram_bot,
+             fixed_lots=args.lots,
+             **signal_params,
+         )
+-        bot.run(buy_now=args.buy_now)
++        bot.run(side=args.side, open_now=args.buy_now, close_now=args.close_now)
+         return 0
+     except KeyboardInterrupt:
+         logger.info("Bot stopped by user")
+         return 0
+     except Exception as e:
+         logger.error("Failed to start trading bot: %s", e, exc_info=True)
+
+## diff live_bot.py
+diff --git a/src/tradingbot/runtime/live_bot.py b/src/tradingbot/runtime/live_bot.py
+index cad109e..9f26a6f 100644
+--- a/src/tradingbot/runtime/live_bot.py
++++ b/src/tradingbot/runtime/live_bot.py
+@@ -70,12 +70,13 @@ class LiveTradingBot:
+         """Setup trading-specific Telegram commands"""
+         if not self.telegram_bot:
+             return
+ 
+         self.telegram_bot.add_command_handler('/tradestatus', self._handle_trade_status)
+         self.telegram_bot.add_command_handler('/stopalgo', self._handle_stop_algo)
++        self.telegram_bot.add_command_handler('/close', self._handle_close)
+         self.telegram_bot.add_command_handler('/balance', self._handle_balance)
+         self.telegram_bot.add_command_handler('/trades', self._handle_active_trades)
+         self.telegram_bot.add_command_handler('/status', self._handle_market_status)
+         self.telegram_bot.add_command_handler('/charts', self._handle_charts)
+     
+     def _handle_trade_status(self, message):
+@@ -99,12 +100,47 @@ class LiveTradingBot:
+         """Handle /stopalgo command"""
+         if self.running:
+             self.running = False
+             self.telegram_bot.send_message("🛑 Trading algorithm stopped by user command")
+         else:
+             self.telegram_bot.send_message("ℹ️ Trading algorithm is already stopped")
++
++    def close_active_trades(self) -> Dict[str, Any]:
++        """Flatten all bot-tracked positions for this symbol. Does not touch untracked MT5 positions."""
++        if not self.active_trades:
++            msg = f"ℹ️ No bot-tracked trades to close on {self.symbol}"
++            logger.info(msg)
++            if self.telegram_bot:
++                self.telegram_bot.send_message(msg)
++            return {"closed": [], "failed": [], "skipped_empty": True}
++
++        closed: list[int] = []
++        failed: list[int] = []
++        for ticket, trade_info in list(self.active_trades.items()):
++            volume = float(trade_info.get("remaining_lot_size") or 0.0)
++            ok = self.mt5_core.close_position(ticket, self.symbol, volume)
++            if ok:
++                closed.append(ticket)
++                self.active_trades.pop(ticket, None)
++            else:
++                failed.append(ticket)
++                logger.error("Failed to close tracked ticket %s on %s", ticket, self.symbol)
++
++        summary = (
++            f"🛑 Close done on {self.symbol}\n"
++            f"Closed: {closed or 'none'}\n"
++            f"Failed: {failed or 'none'}"
++        )
++        logger.info(summary.replace("\n", " | "))
++        if self.telegram_bot:
++            self.telegram_bot.send_message(summary)
++        return {"closed": closed, "failed": failed, "skipped_empty": False}
++
++    def _handle_close(self, message):
++        """Handle /close — flatten bot-tracked trades immediately."""
++        self.close_active_trades()
+     
+     def _handle_balance(self, message):
+         """Handle /balance command"""
+         account_info = self.mt5_core.get_account_info()
+         if account_info:
+             msg = f"💰 Account Info:\n"
+@@ -165,18 +201,21 @@ class LiveTradingBot:
+             self.telegram_bot.send_message("❌ Chart generation not available")
+     
+     def check_for_signals(self) -> Optional[Dict[str, Any]]:
+         """Check for trading signals"""
+         return self.signal_analyzer.check_atr_signal(self.symbol)
+ 
+-    def build_market_buy_signal(self) -> Dict[str, Any]:
+-        """Build a BUY entry from current MT5 market data (no ATR filter wait)."""
++    def build_market_signal(self, direction: int) -> Dict[str, Any]:
++        """Build a market entry from current MT5 data (no ATR filter wait). direction: 0 BUY, 1 SELL."""
++        if direction not in (0, 1):
++            raise ValueError(f"Invalid direction: {direction}")
++
+         tf = self.mt5_core.resolve_timeframe(self.timeframe)
+         df = self.mt5_core.get_price_data(self.symbol, timeframe=tf, count=100)
+         if df is None or len(df) < 20:
+-            raise RuntimeError(f"Not enough price data for {self.symbol} to open BUY")
++            raise RuntimeError(f"Not enough price data for {self.symbol} to open trade")
+ 
+         atr = self.mt5_core.calculate_atr(df, period=14)
+         if atr is None or atr <= 0:
+             raise RuntimeError(f"ATR unavailable for {self.symbol}")
+ 
+         tick = self.mt5_core.get_tick(self.symbol)
+@@ -187,42 +226,49 @@ class LiveTradingBot:
+         candle_open = float(last["open"])
+         candle_close = float(last["close"])
+         candle_range = abs(candle_close - candle_open)
+         if candle_range <= 0:
+             candle_range = float(atr) * 0.25
+ 
+-        entry_price = float(tick.ask)
++        entry_price = float(tick.ask if direction == 0 else tick.bid)
+         return {
+             "symbol": self.symbol,
+-            "direction": 0,  # BUY
++            "direction": direction,
+             "time": last["time"],
+             "entry_price": entry_price,
+             "signal_candle_open": candle_open,
+             "candle_range": candle_range,
+             "atr": float(atr),
+             "atr_ratio": candle_range / float(atr) if atr else 0.0,
+             "rvol": 0.0,
+             "sma_values": [],
+             "sma_distance_std": 0.0,
+         }
+ 
+-    def open_buy_and_track(self) -> bool:
+-        """Place a market BUY now and register it for monitor_trades()."""
+-        signal = self.build_market_buy_signal()
++    def build_market_buy_signal(self) -> Dict[str, Any]:
++        return self.build_market_signal(0)
++
++    def open_and_track(self, direction: int) -> bool:
++        side = "BUY" if direction == 0 else "SELL"
++        signal = self.build_market_signal(direction)
+         logger.info(
+-            "Opening immediate BUY on %s @ %s (risk=$%.2f)",
++            "Opening immediate %s on %s @ %s (risk=$%.2f)",
++            side,
+             self.symbol,
+             signal["entry_price"],
+             self.risk_amount,
+         )
+         if self.telegram_bot:
+             self.telegram_bot.send_message(
+-                f"🛒 Opening market BUY on {self.symbol} @ {signal['entry_price']} "
++                f"🛒 Opening market {side} on {self.symbol} @ {signal['entry_price']} "
+                 f"(risk ${self.risk_amount})"
+             )
+         return self.execute_trade(signal)
++
++    def open_buy_and_track(self) -> bool:
++        return self.open_and_track(0)
+     
+     def execute_trade(self, signal: Dict[str, Any]) -> bool:
+         """Execute a trade based on signal"""
+         try:
+             direction = signal['direction']
+             entry_price = signal['entry_price']
+@@ -557,58 +603,69 @@ class LiveTradingBot:
+                     
+                     self.telegram_bot.send_message(msg)
+ 
+         except Exception as e:
+             logger.error(f"Error handling TP{tp_level}: {e}", exc_info=True)
+     
+-    def run(self, buy_now: bool = False):
+-        """Main trading loop — places real MT5 market orders you can watch live.
++    def run(self, buy_now: bool = False, *, side: str = "buy", open_now: bool = False, close_now: bool = False):
++        """Main loop. open_now opens one market order for side; close_now flattens tracked trades and returns.
+ 
+-        buy_now: open one market BUY immediately, then monitor SL/TP stages.
++        buy_now: legacy alias for open_now with side buy (if side not overridden by caller).
+         """
++        if buy_now:
++            open_now = True
+         ready, reason = self.mt5_core.ensure_trading_ready(self.symbol)
+         if not ready:
+             raise RuntimeError(reason)
+         logger.info("Starting live trading for %s | %s", self.symbol, reason)
+ 
++        if close_now:
++            self.close_active_trades()
++            self.cleanup()
++            return
++
++        direction = 0 if (side or "buy").lower() == "buy" else 1
++        side_text = "BUY" if direction == 0 else "SELL"
++
+         if self.telegram_bot:
+             self.telegram_bot.start_listening()
+-            mode = "BUY now + monitor" if buy_now else "wait for ATR signals"
++            mode = f"{side_text} now + monitor" if open_now else "wait for ATR signals"
+             self.telegram_bot.send_message(
+                 f"🤖 Live Trading Bot Started!\n"
+                 f"Symbol: {self.symbol}\n"
+                 f"Risk per Trade: ${self.risk_amount}\n"
+                 f"Mode: {mode}\n"
+                 f"Strategy: ATR Multi-Stage TP\n"
+                 f"Watch MT5 → Toolbox → Trade\n\n"
+-                f"Commands: /tradestatus, /stopalgo, /balance, /trades, /status"
++                f"Commands: /tradestatus, /stopalgo, /close, /balance, /trades, /status"
+             )
+ 
+         self.running = True
+ 
+         try:
+-            if buy_now:
+-                if not self.open_buy_and_track():
++            if open_now:
++                if not self.open_and_track(direction):
+                     raise RuntimeError(
+-                        f"Failed to open BUY on {self.symbol}. "
++                        f"Failed to open {side_text} on {self.symbol}. "
+                         "Check MT5 AutoTrading, symbol name, and logs/trading.log"
+                     )
+                 logger.info(
+-                    "BUY is live in MT5. Monitoring every 5s — watch Toolbox → Trade."
++                    "%s is live in MT5. Monitoring every 5s — watch Toolbox → Trade.",
++                    side_text,
+                 )
+ 
+             while self.running:
+                 ready, reason = self.mt5_core.ensure_trading_ready(self.symbol)
+                 if not ready:
+                     logger.error("Trading not ready: %s", reason)
+                     if self.telegram_bot:
+                         self.telegram_bot.send_message(f"⚠️ Trading paused: {reason}")
+                     time.sleep(30)
+                     continue
+ 
+-                if not buy_now and not self.active_trades:
++                if not open_now and not self.active_trades:
+                     signal = self.check_for_signals()
+                     if signal:
+                         direction_text = "BUY" if signal["direction"] == 0 else "SELL"
+                         msg = f"📊 Signal: {direction_text} @ {signal['entry_price']}"
+                         logger.info("%s | %s", msg, signal)
+                         if self.telegram_bot:
+
+## diff run.bat
+diff --git a/run.bat b/run.bat
+index eabb18c..c3c6214 100644
+--- a/run.bat
++++ b/run.bat
+@@ -1,15 +1,16 @@
+ @echo off
+ setlocal EnableExtensions EnableDelayedExpansion
+ cd /d "%~dp0"
+ 
+ echo Starting MT5 Trading Bot...
+-echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME] [LOTS]
+-echo Example: run.bat XAUUSD 100 M5 0.01
++echo Usage: run.bat [SYMBOL] [RISK] [TIMEFRAME] [LOTS] [buy^|sell^|close]
++echo Example: run.bat XAUUSD 100 M5 0.01 sell
++echo.
++echo Modes: buy (default) opens market BUY; sell opens SELL; close flattens tracked trades.
+ echo.
+-echo This opens a market BUY immediately, then monitors SL/TP in MT5.
+ echo LOTS default 0.01 — raise only if your free margin allows it.
+ echo Prerequisites:
+ echo   1. MetaTrader 5 Desktop is open and logged in
+ echo   2. AutoTrading MUST be ON ^(green toolbar button^) — otherwise orders are blocked
+ echo   3. Tools -^> Options -^> Expert Advisors -^> Allow algorithmic trading
+ echo   4. Symbol in Market Watch ^(exact name, e.g. XAUUSD^)
+@@ -26,17 +27,28 @@ if "%RISK%"=="" set "RISK=100"
+ set "TIMEFRAME=%~3"
+ if "%TIMEFRAME%"=="" set "TIMEFRAME=M5"
+ 
+ set "LOTS=%~4"
+ if "%LOTS%"=="" set "LOTS=0.01"
+ 
++set "MODE=%~5"
++if "%MODE%"=="" set "MODE=buy"
++set "MODE_OK="
++for %%A in (buy sell close) do if /I "!MODE!"=="%%A" set "MODE_OK=1"
++if not defined MODE_OK (
++  echo ERROR: Invalid mode "%MODE%". Use buy, sell, or close.
++  pause
++  exit /b 1
++)
++
+ echo Using:
+ echo   Symbol    = %SYMBOL%
+ echo   Risk      = %RISK%
+ echo   Timeframe = %TIMEFRAME%
+ echo   Lots      = %LOTS%
++echo   Mode      = %MODE%
+ echo.
+ 
+ REM Prefer Python 3.10-3.12 (MetaTrader5 does not support 3.13+)
+ set "PY_CMD="
+ py -3.12 -c "import sys" >nul 2>&1 && set "PY_CMD=py -3.12"
+ if not defined PY_CMD (
+@@ -113,14 +125,22 @@ if errorlevel 1 (
+     pause
+     exit /b 1
+   )
+ )
+ 
+ echo.
+-echo Opening BUY on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
+-python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now
++if /I "%MODE%"=="close" (
++  echo Closing bot-tracked trades on %SYMBOL% ...
++  python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --close-now
++) else if /I "%MODE%"=="sell" (
++  echo Opening SELL on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
++  python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now --side sell
++) else (
++  echo Opening BUY on %SYMBOL% ^(risk=%RISK%, tf=%TIMEFRAME%, lots=%LOTS%^) then monitoring...
++  python main.py %SYMBOL% --risk %RISK% --timeframe %TIMEFRAME% --lots %LOTS% --buy-now --side buy
++)
+ set "EXITCODE=!ERRORLEVEL!"
+ 
+ echo.
+ if not "!EXITCODE!"=="0" echo Bot exited with code !EXITCODE!
+ pause
+ exit /b !EXITCODE!
+
+## NEW tests/unit/test_live_cli.py
+import pytest
+
+from tradingbot.cli.live import build_parser, side_to_direction
+
+
+def test_side_to_direction():
+    assert side_to_direction("buy") == 0
+    assert side_to_direction("sell") == 1
+
+
+def test_parser_defaults_side_buy():
+    args = build_parser().parse_args(["XAUUSD"])
+    assert args.side == "buy"
+    assert args.buy_now is False
+    assert args.close_now is False
+
+
+def test_parser_sell_now():
+    args = build_parser().parse_args(["XAUUSD", "--buy-now", "--side", "sell"])
+    assert args.buy_now is True
+    assert args.side == "sell"
+    assert args.close_now is False
+
+
+def test_parser_close_now():
+    args = build_parser().parse_args(["XAUUSD", "--close-now"])
+    assert args.close_now is True
+    assert args.buy_now is False
+
+
+def test_parser_rejects_buy_now_and_close_now():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["XAUUSD", "--buy-now", "--close-now"])
+
+## NEW tests/unit/test_close_active_trades.py
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from tradingbot.runtime.live_bot import LiveTradingBot
+
+
+def _bot_stub():
+    """Minimal LiveTradingBot-shaped object without MT5 __init__."""
+    bot = LiveTradingBot.__new__(LiveTradingBot)
+    bot.symbol = "XAUUSD"
+    bot.active_trades = {}
+    bot.mt5_core = MagicMock()
+    bot.telegram_bot = MagicMock()
+    bot.running = True
+    return bot
+
+
+def test_close_active_trades_empty():
+    bot = _bot_stub()
+    result = bot.close_active_trades()
+    assert result["skipped_empty"] is True
+    assert result["closed"] == []
+    assert result["failed"] == []
+    bot.mt5_core.close_position.assert_not_called()
+    bot.telegram_bot.send_message.assert_called()  # notifies nothing to close
+
+
+def test_close_active_trades_success_and_failure():
+    bot = _bot_stub()
+    bot.active_trades = {
+        101: {"direction": 0, "remaining_lot_size": 0.02},
+        102: {"direction": 1, "remaining_lot_size": 0.01},
+    }
+
+    def close_side_effect(ticket, symbol, volume):
+        return ticket == 101
+
+    bot.mt5_core.close_position.side_effect = close_side_effect
+    result = bot.close_active_trades()
+    assert result["closed"] == [101]
+    assert result["failed"] == [102]
+    assert result["skipped_empty"] is False
+    assert 101 not in bot.active_trades
+    assert 102 in bot.active_trades  # failed stays tracked
+
+## NEW tests/unit/test_market_signal.py
+from unittest.mock import MagicMock
+import pandas as pd
+
+from tradingbot.runtime.live_bot import LiveTradingBot
+
+
+def test_build_market_signal_sell_uses_bid():
+    bot = LiveTradingBot.__new__(LiveTradingBot)
+    bot.symbol = "XAUUSD"
+    bot.timeframe = "M5"
+    bot.mt5_core = MagicMock()
+    bot.mt5_core.resolve_timeframe.return_value = 5
+    bot.mt5_core.get_price_data.return_value = pd.DataFrame(
+        {
+            "time": list(range(20)),
+            "open": [100.0] * 20,
+            "high": [101.0] * 20,
+            "low": [99.0] * 20,
+            "close": [100.5] * 20,
+        }
+    )
+    bot.mt5_core.calculate_atr.return_value = 1.0
+    bot.mt5_core.get_tick.return_value = MagicMock(ask=110.2, bid=110.0)
+
+    sig = bot.build_market_signal(1)
+    assert sig["direction"] == 1
+    assert sig["entry_price"] == 110.0
+
