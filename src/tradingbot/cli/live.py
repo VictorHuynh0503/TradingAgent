@@ -78,6 +78,64 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mode.add_argument("--close-now", action="store_true", help="Alias for --close all")
     mode.add_argument("--monitor", action="store_true", help="Watch portfolio; SL/TP/trail interactively")
+    mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Hybrid ATR+ML loop; simulate SL/TP only — never sends MT5 orders",
+    )
+    mode.add_argument(
+        "--hybrid-live",
+        action="store_true",
+        help="Hybrid ATR+ML data-science pipeline with REAL MT5 orders + SL/TP adjustments",
+    )
+    parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Alias: with --dry-run = paper hybrid; alone implies --hybrid-live",
+    )
+    parser.add_argument(
+        "--artifact-dir",
+        default=None,
+        help="Classifier artifact directory for hybrid modes "
+        "(default: models/{symbol}_{timeframe} lowercased)",
+    )
+    parser.add_argument(
+        "--poll-seconds",
+        type=float,
+        default=5.0,
+        help="Hybrid continuous-watch poll interval (seconds). Lower = faster BUY/SELL reaction",
+    )
+    parser.add_argument(
+        "--ml-threshold",
+        type=float,
+        default=None,
+        help="Override classifier probability threshold (lower = more/faster entries, e.g. 0.55)",
+    )
+    parser.set_defaults(continuous=True, flip=False)
+    parser.add_argument(
+        "--continuous",
+        dest="continuous",
+        action="store_true",
+        help="Keep scanning for next BUY/SELL after each close (default on)",
+    )
+    parser.add_argument(
+        "--no-continuous",
+        dest="continuous",
+        action="store_false",
+        help="Stop continuous re-entry scanning (still manages open trade)",
+    )
+    parser.add_argument(
+        "--flip",
+        dest="flip",
+        action="store_true",
+        help="Close and reverse when opposite ML side is strongly favored",
+    )
+    parser.add_argument(
+        "--no-flip",
+        dest="flip",
+        action="store_false",
+        help="Disable reverse-on-opposite-edge (default)",
+    )
     return parser
 
 
@@ -127,8 +185,14 @@ def main(argv: list[str] | None = None) -> int:
 
     close_target = _close_target_from_args(args)
     portfolio_mode = close_target is not None or args.monitor
+    dry_run = bool(args.dry_run)
+    # --hybrid alone (no --dry-run) means real hybrid live orders
+    hybrid_live = bool(args.hybrid_live) or (bool(args.hybrid) and not dry_run)
+    if dry_run:
+        hybrid_live = False
     logger.info(
-        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | side=%s | buy_now=%s | close_now=%s | close=%s | monitor=%s",
+        "MT5 LIVE TRADING SYSTEM | %s | tf=%s | risk=$%.2f | lots=%s | side=%s | buy_now=%s | "
+        "close_now=%s | close=%s | monitor=%s | dry_run=%s | hybrid_live=%s",
         args.symbol,
         args.timeframe,
         args.risk,
@@ -138,6 +202,8 @@ def main(argv: list[str] | None = None) -> int:
         args.close_now,
         close_target,
         args.monitor,
+        dry_run,
+        hybrid_live,
     )
     if not portfolio_mode and not args.symbol:
         logger.error("symbol required unless --close/--monitor")
@@ -151,6 +217,68 @@ def main(argv: list[str] | None = None) -> int:
         "max_sma_distance_std": args.max_sma_std,
     }
     try:
+        if dry_run or hybrid_live:
+            from tradingbot.domain.models import StrategyParams
+            from tradingbot.research.artifacts import default_artifact_dir, require_artifact_dir
+            from tradingbot.runtime.hybrid_bot import HybridTradingBot
+
+            if not args.symbol:
+                logger.error("symbol required for hybrid dry-run / hybrid-live")
+                return 1
+            artifact_dir = args.artifact_dir or str(
+                default_artifact_dir(args.symbol, args.timeframe)
+            )
+            try:
+                require_artifact_dir(artifact_dir, symbol=args.symbol, timeframe=args.timeframe)
+            except FileNotFoundError as exc:
+                logger.error("%s", exc)
+                print(f"\nFAILED: {exc}\n")
+                return 1
+            live_orders = bool(hybrid_live)
+            print("")
+            print("=" * 60)
+            if live_orders:
+                print("MT5 HYBRID LIVE — REAL ORDERS via ATR gate + ML classifier")
+                print("Process trail: wait → reason → plan (entry/SL/TP) → order → stages → close")
+            else:
+                print("MT5 HYBRID DRY-RUN — NO ORDERS will be sent")
+            print(f"Symbol={args.symbol} tf={args.timeframe} artifact={artifact_dir}")
+            stem = f"logs/hybrid_{'live' if live_orders else 'dry'}_{args.symbol.lower()}_{args.timeframe.lower()}"
+            print(f"Process log (text):  {stem}_process.log")
+            print(f"Process log (JSONL): {stem}_process.jsonl")
+            print("=" * 60)
+            print(
+                f"Continuous watch={'ON' if args.continuous else 'OFF'} | "
+                f"flip={'ON' if args.flip else 'OFF'} | poll={args.poll_seconds}s"
+            )
+            print("Each poll prints: bid/ask | BUY_p/SELL_p | ENTER/HOLD/WAIT")
+            bot = HybridTradingBot(
+                symbol=args.symbol,
+                artifact_dir=artifact_dir,
+                risk_amount=args.risk,
+                timeframe=args.timeframe,
+                params=StrategyParams(
+                    atr_period=args.atr_period,
+                    atr_multiplier_min=args.atr_min,
+                    atr_multiplier_max=args.atr_max,
+                    atr_multiplier_sl=args.atr_sl,
+                    max_sma_distance_std=args.max_sma_std,
+                    sma_periods=(48, 96, 192),
+                    tp_multipliers=(args.tp1_mult, args.tp2_mult, args.tp3_mult, args.tp4_mult),
+                ),
+                telegram_bot=telegram_bot,
+                live_orders=live_orders,
+                fixed_lots=args.lots,
+                poll_seconds=float(args.poll_seconds),
+                continuous=bool(args.continuous),
+                flip=bool(args.flip),
+            )
+            if args.ml_threshold is not None:
+                bot.artifact.threshold = float(args.ml_threshold)
+                print(f"ML threshold override: {bot.artifact.threshold}")
+            bot.run()
+            return 0
+
         core = MT5Core()
         if portfolio_mode:
             ready, reason = _connect_portfolio(core, args.symbol)

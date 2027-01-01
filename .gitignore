@@ -27,8 +27,19 @@ logs/
 data/raw/
 data/snapshots/
 data/research_journal.jsonl
+data/dry_run_journal.jsonl
+data/hybrid_dry_journal.jsonl
+data/hybrid_live_journal.jsonl
 data/harness_last_result.json
 !tests/trade_tests/fixtures/
+
+# Trained model binaries (keep README)
+models/**/*.joblib
+models/**/*.pkl
+models/**/*.json
+models/**/*.yaml
+models/**/*.yml
+!models/**/README.md
 
 # Packaging / pytest
 *.egg-info/

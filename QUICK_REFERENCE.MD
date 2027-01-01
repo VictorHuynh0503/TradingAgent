@@ -5,6 +5,9 @@
 ### Basic Usage
 ```bash
 python main.py SYMBOL [OPTIONS]
+run.bat live BTCUSD 100 M5
+run.bat dry BTCUSD 100 M5
+python -m tradingbot.cli.research train|tune|backtest --symbol BTCUSD
 ```
 
 ### All Parameters
@@ -15,12 +18,36 @@ python main.py SYMBOL [OPTIONS]
 | `--risk` | float | 100.0 | Risk amount per trade ($) |
 | `--atr-period` | int | 14 | ATR calculation period |
 | `--atr-min` | float | 1.75 | Minimum ATR multiplier for entry |
-| `--atr-max` | float | 2.25 | Maximum ATR multiplier for entry |
+| `--atr-max` | float | 4.0 | Maximum ATR multiplier for entry |
 | `--atr-sl` | float | 3.0 | ATR multiplier for stop loss |
 | `--max-sma-std` | float | 3.0 | Max SMA distance (std devs) |
-| `--tp1-mult` | float | 1.0 | TP1 candle range multiplier |
-| `--tp2-mult` | float | 2.0 | TP2 candle range multiplier |
-| `--tp3-mult` | float | 5.0 | TP3 candle range multiplier |
+| `--tp1-mult` | float | 3.0 | TP1 candle range multiplier |
+| `--tp2-mult` | float | 8.0 | TP2 candle range multiplier |
+| `--tp3-mult` | float | 12.0 | TP3 candle range multiplier |
+| `--tp4-mult` | float | 20.0 | TP4 candle range multiplier |
+| `--dry-run` | flag | off | Hybrid paper loop (no MT5 orders) |
+| `--hybrid-live` | flag | off | Hybrid real orders + process trail |
+| `--hybrid` | flag | off | Alone = live hybrid; with `--dry-run` = paper |
+| `--artifact-dir` | path | models/{symbol}_{tf} | Classifier artifact dir |
+
+### Hybrid live process logs
+After `run.bat live BTCUSD 100 M5`:
+- `logs/hybrid_live_btcusd_m5_process.log` — wait state, entry plan (SL/TP), order, stage exits
+- `logs/hybrid_live_btcusd_m5_process.jsonl` — same events as JSON
+- Look for `entry_price` / `exit_price` / `approx_pnl` on `order_open`, `stage`, `close`
+- Multi-symbol research: `research_multi_symbol_m5_analysis.ipynb`
+
+### Faster entry / faster exit knobs
+| Goal | Knob | Example |
+|------|------|---------|
+| React faster to signals/TP/SL | `--poll-seconds` | `run.bat live BTCUSD 100 M5 0.01 5` or `--poll-seconds 5` |
+| More / earlier entries | lower `--ml-threshold`, lower `--atr-min`, higher `--atr-max` | `--ml-threshold 0.55 --atr-min 1.4` |
+| Faster first take-profit | lower `--tp1-mult` | `--tp1-mult 1.5` |
+| Faster full scale-out | lower TP2–TP4 | `--tp2-mult 3 --tp3-mult 5 --tp4-mult 8` |
+| Tighter stop (exits losers sooner) | lower `--atr-sl` | `--atr-sl 2.0` |
+| Faster bar clock | shorter `--timeframe` | `--timeframe M1` (retrain artifact for that TF) |
+
+Faster settings = more trades / more noise. Retest with `research tune/backtest` before raising size.
 
 ## Data Structure Reference
 

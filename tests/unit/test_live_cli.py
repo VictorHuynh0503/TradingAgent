@@ -45,6 +45,57 @@ def test_parser_monitor():
     assert args.monitor is True
 
 
+def test_parser_dry_run_hybrid():
+    args = build_parser().parse_args(
+        ["BTCUSD", "--dry-run", "--hybrid", "--artifact-dir", "models/btcusd_m5"]
+    )
+    assert args.dry_run is True
+    assert args.hybrid is True
+    assert args.artifact_dir == "models/btcusd_m5"
+    assert args.buy_now is False
+
+
+def test_parser_dry_run_default_artifact_none():
+    args = build_parser().parse_args(["BTCUSD", "--dry-run"])
+    assert args.dry_run is True
+    assert args.artifact_dir is None
+
+
+def test_parser_hybrid_live():
+    args = build_parser().parse_args(["BTCUSD", "--hybrid-live"])
+    assert args.hybrid_live is True
+    assert args.dry_run is False
+    assert args.buy_now is False
+
+
+def test_parser_rejects_dry_and_hybrid_live():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["BTCUSD", "--dry-run", "--hybrid-live"])
+
+
+def test_parser_poll_and_ml_threshold():
+    args = build_parser().parse_args(
+        ["BTCUSD", "--hybrid-live", "--poll-seconds", "5", "--ml-threshold", "0.55"]
+    )
+    assert args.poll_seconds == 5.0
+    assert args.ml_threshold == 0.55
+
+
+def test_parser_continuous_defaults_and_flip():
+    args = build_parser().parse_args(["BTCUSD", "--hybrid-live"])
+    assert args.continuous is True
+    assert args.flip is False
+    assert args.poll_seconds == 5.0
+    args2 = build_parser().parse_args(
+        ["BTCUSD", "--hybrid-live", "--continuous", "--flip", "--no-continuous"]
+    )
+    # last flag wins for continuous
+    assert args2.continuous is False
+    assert args2.flip is True
+    args3 = build_parser().parse_args(["BTCUSD", "--hybrid-live", "--no-flip"])
+    assert args3.flip is False
+
+
 def test_parser_close_now_alias_flag_exists():
     args = build_parser().parse_args(["--close-now"])
     assert args.close_now is True

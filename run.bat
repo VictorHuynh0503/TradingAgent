@@ -4,13 +4,19 @@ cd /d "%~dp0"
 
 echo Starting MT5 Trading Bot...
 echo Usage:
+echo   run.bat live BTCUSD 100 M5
+echo   run.bat live BTCUSD 100 M5 0.01 5
+echo   run.bat dry BTCUSD 100 M5
 echo   run.bat close all
 echo   run.bat close 123456789
 echo   run.bat XAUUSD close
 echo   run.bat monitor
 echo   run.bat XAUUSD 100 M5 0.01 buy^|sell
 echo.
-echo Modes: buy (default) opens market BUY; sell opens SELL; close flattens MT5 positions; monitor watches the portfolio.
+echo Modes:
+echo   live = continuous hybrid ATR+ML watch: BUY/SELL scores each poll, REAL orders + flip
+echo   dry  = same pipeline, simulated only (NO ORDERS)
+echo   buy/sell = immediate market order; close flattens; monitor watches portfolio.
 echo.
 echo LOTS default 0.01 — raise only if your free margin allows it.
 echo Prerequisites:
@@ -21,15 +27,33 @@ echo   4. Symbol in Market Watch ^(exact name, e.g. XAUUSD^)
 echo   5. Watch the position under Toolbox -^> Trade
 echo.
 
-REM Parse mode before venv so monitor/close do not look like a symbol
+REM Parse mode before venv so monitor/close/dry/live do not look like a symbol
 set "MODE="
 set "CLOSE_TARGET="
+set "LOTS="
 if /I "%~1"=="monitor" (
   set "MODE=monitor"
 ) else if /I "%~1"=="close" (
   set "MODE=close"
   set "CLOSE_TARGET=%~2"
   if "!CLOSE_TARGET!"=="" set "CLOSE_TARGET=all"
+) else if /I "%~1"=="dry" (
+  set "MODE=dry"
+  set "SYMBOL=%~2"
+  if "!SYMBOL!"=="" set "SYMBOL=BTCUSD"
+  set "RISK=%~3"
+  if "!RISK!"=="" set "RISK=100"
+  set "TIMEFRAME=%~4"
+  if "!TIMEFRAME!"=="" set "TIMEFRAME=M5"
+) else if /I "%~1"=="live" (
+  set "MODE=live"
+  set "SYMBOL=%~2"
+  if "!SYMBOL!"=="" set "SYMBOL=BTCUSD"
+  set "RISK=%~3"
+  if "!RISK!"=="" set "RISK=100"
+  set "TIMEFRAME=%~4"
+  if "!TIMEFRAME!"=="" set "TIMEFRAME=M5"
+  set "LOTS=%~5"
 ) else if /I "%~2"=="close" (
   set "MODE=close"
   set "CLOSE_TARGET=%~1"
@@ -48,14 +72,30 @@ if /I "%~1"=="monitor" (
 )
 
 set "MODE_OK="
-for %%A in (buy sell close monitor) do if /I "!MODE!"=="%%A" set "MODE_OK=1"
+for %%A in (buy sell close monitor dry live) do if /I "!MODE!"=="%%A" set "MODE_OK=1"
 if not defined MODE_OK (
-  echo ERROR: Invalid mode "!MODE!". Use buy, sell, close, or monitor.
+  echo ERROR: Invalid mode "!MODE!". Use live, dry, buy, sell, close, or monitor.
   pause
   exit /b 1
 )
 
-if /I "!MODE!"=="buy" (
+if /I "!MODE!"=="live" (
+  echo Using HYBRID LIVE continuous watch ^(REAL ORDERS^):
+  echo   Symbol    = !SYMBOL!
+  echo   Risk      = !RISK!
+  echo   Timeframe = !TIMEFRAME!
+  if defined LOTS echo   Lots      = !LOTS!
+  echo   Mode      = live — real-time BUY/SELL watch, enter, manage, close, repeat
+  echo   Flip      = ON ^(reverse when opposite ML edge is strong^)
+  echo.
+) else if /I "!MODE!"=="dry" (
+  echo Using DRY-RUN hybrid:
+  echo   Symbol    = !SYMBOL!
+  echo   Risk      = !RISK!
+  echo   Timeframe = !TIMEFRAME!
+  echo   Mode      = dry ^(NO ORDERS^)
+  echo.
+) else if /I "!MODE!"=="buy" (
   echo Using:
   echo   Symbol    = !SYMBOL!
   echo   Risk      = !RISK!
@@ -141,7 +181,13 @@ if errorlevel 1 (
 )
 
 echo Installing package + dependencies...
-python -m pip install -e ".[dev]"
+if /I "!MODE!"=="dry" (
+  python -m pip install -e ".[dev,research]"
+) else if /I "!MODE!"=="live" (
+  python -m pip install -e ".[dev,research]"
+) else (
+  python -m pip install -e ".[dev]"
+)
 if errorlevel 1 (
   echo Editable install failed; falling back to requirements.txt
   python -m pip install -r requirements.txt
@@ -153,7 +199,25 @@ if errorlevel 1 (
 )
 
 echo.
-if /I "!MODE!"=="monitor" (
+if /I "!MODE!"=="live" (
+  echo Starting HYBRID LIVE continuous watch on !SYMBOL! ^(risk=!RISK!, tf=!TIMEFRAME!^) — REAL ORDERS...
+  echo Watch console for: [watch] bid/ask BUY_p/SELL_p action=ENTER_BUY^|ENTER_SELL^|HOLD^|WAIT
+  echo NOTE: requires trained model + AutoTrading ON.
+  echo   python -m tradingbot.cli.research train --symbol !SYMBOL! --timeframe !TIMEFRAME!
+  REM Optional 6th arg = poll seconds (default 5). Example: run.bat live BTCUSD 100 M5 0.01 5
+  set "POLL=%~6"
+  if "!POLL!"=="" set "POLL=5"
+  if defined LOTS (
+    python main.py !SYMBOL! --risk !RISK! --timeframe !TIMEFRAME! --lots !LOTS! --hybrid-live --continuous --flip --poll-seconds !POLL!
+  ) else (
+    python main.py !SYMBOL! --risk !RISK! --timeframe !TIMEFRAME! --hybrid-live --continuous --flip --poll-seconds !POLL!
+  )
+) else if /I "!MODE!"=="dry" (
+  echo Starting HYBRID DRY-RUN continuous watch on !SYMBOL! ^(risk=!RISK!, tf=!TIMEFRAME!^) — zero orders...
+  echo NOTE: requires a trained model. If missing, run:
+  echo   python -m tradingbot.cli.research train --symbol !SYMBOL! --timeframe !TIMEFRAME!
+  python main.py !SYMBOL! --risk !RISK! --timeframe !TIMEFRAME! --dry-run --hybrid --continuous --poll-seconds 5
+) else if /I "!MODE!"=="monitor" (
   echo Starting portfolio monitor...
   python main.py --monitor
 ) else if /I "!MODE!"=="close" (

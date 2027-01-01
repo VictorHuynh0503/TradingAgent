@@ -63,16 +63,25 @@ python -m tradingbot.cli.live SYMBOL [OPTIONS]
 ### Examples
 
 ```bash
-python main.py BTCUSDm --risk 100
+# Train first, then hybrid LIVE (REAL orders) or dry-run:
+python -m tradingbot.cli.research train --symbol BTCUSD --timeframe M5
+run.bat live BTCUSD 100 M5
+run.bat live BTCUSD 100 M5 0.01 5
+run.bat dry BTCUSD 100 M5
+python main.py BTCUSD --hybrid-live --continuous --flip --poll-seconds 5
+python main.py BTCUSD --dry-run --hybrid --continuous
+
+# Immediate market order (classic ATR monitor path, not ML hybrid):
+python main.py BTCUSD --risk 100
 python main.py XAUUSD --risk 200
-python main.py BTCUSDm --risk 150 --atr-min 2.0 --atr-sl 3.5 --timeframe M15
+python main.py BTCUSD --risk 150 --atr-min 2.0 --atr-sl 3.5 --timeframe M15
 ```
 
 ### CLI parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `symbol` | str | Required | Trading symbol (e.g. BTCUSDm, XAUUSD) |
+| `symbol` | str | Required | Trading symbol (e.g. BTCUSD, XAUUSD) |
 | `--risk` | float | 100.0 | Risk amount per trade ($) |
 | `--atr-period` | int | 14 | ATR period |
 | `--atr-min` | float | 1.75 | Min ATR multiplier for entry |
@@ -81,8 +90,39 @@ python main.py BTCUSDm --risk 150 --atr-min 2.0 --atr-sl 3.5 --timeframe M15
 | `--max-sma-std` | float | 3.0 | Max SMA distance (std) |
 | `--tp1-mult` … `--tp4-mult` | float | 3 / 8 / 12 / 20 | TP candle-range multipliers |
 | `--timeframe` | str | M5 | MT5 timeframe |
+| `--dry-run` | flag | off | Hybrid ATR+ML loop; simulate only (no orders) |
+| `--hybrid-live` | flag | off | Hybrid ATR+ML with **real** MT5 orders + SL/TP trail |
+| `--hybrid` | flag | off | With `--dry-run` = paper; alone implies `--hybrid-live` |
+| `--continuous` / `--no-continuous` | flag | on | Keep scanning for next BUY/SELL after each close |
+| `--flip` / `--no-flip` | flag | off | Reverse when opposite ML side is strongly favored (`run.bat live` turns flip on) |
+| `--poll-seconds` | float | 5 | Hybrid watch poll interval (lower = faster) |
+| `--artifact-dir` | path | `models/{symbol}_{tf}` | Trained classifier bundle |
 
 Stop with `Ctrl+C`. Logs default to `logs/trading.log` (JSON, rotating).
+
+`run.bat live` prints a `[watch]` line every poll (`bid/ask`, `BUY_p`/`SELL_p`, `ENTER`/`HOLD`/`WAIT`) and repeats: enter → manage SL/TP → close → next opportunity.
+
+## Hybrid research (BTCUSD M5 slice)
+
+```bash
+pip install -e ".[dev,research]"
+
+# Ingest then train / tune / backtest (creates models/btcusd_m5/model.joblib)
+python -m tradingbot.cli.ingest --symbol BTCUSD --timeframe M5 --count 5000 --snapshot
+python -m tradingbot.cli.research train --symbol BTCUSD --timeframe M5
+python -m tradingbot.cli.research tune --symbol BTCUSD --n-trials 30
+python -m tradingbot.cli.research backtest --symbol BTCUSD
+
+# Analysis notebooks (package APIs)
+# research_btc_m5_hybrid.ipynb
+# research_multi_symbol_m5_analysis.ipynb  (BTCUSD / SOLUSD / ETHUSD M5 IS-OOS + walk-forward)
+```
+
+Live process trail (after `run.bat live`):
+- `logs/hybrid_live_<symbol>_m5_process.log` — human-readable wait / plan / SL / TP / exit
+- `logs/hybrid_live_<symbol>_m5_process.jsonl` — structured events
+
+Design: [docs/superpowers/specs/2027-01-01-btc-m5-hybrid-dryrun-design.md](docs/superpowers/specs/2027-01-01-btc-m5-hybrid-dryrun-design.md)
 
 ## Data ingest, snapshots, harness
 
@@ -90,7 +130,7 @@ Shared domain strategy means live filters match harness trade-tests.
 
 ```bash
 # Pull MT5 bars into data/raw/mt5/... and optionally create a snapshot
-python -m tradingbot.cli.ingest --symbol BTCUSDm --timeframe M5 --count 5000 --snapshot
+python -m tradingbot.cli.ingest --symbol BTCUSD --timeframe M5 --count 5000 --snapshot
 
 # Replay a snapshot; append a research-journal trial
 python -m tradingbot.cli.harness_cli --snapshot YYYYMMDD_BTCUSDM_M5 --hypothesis-id atr-v1
@@ -127,8 +167,11 @@ tradingBotV2/
 │   ├── data/                    # Parquet lake, DuckDB, snapshots, QC
 │   ├── runtime/                 # Live bot, signal analyzer, charts
 │   ├── harness/                 # Journal + trade-test replay
-│   ├── research/                # Research runners (extensible)
-│   └── cli/                     # live, ingest, harness_cli
+│   ├── research/                # Features, ML classifier, Optuna, hybrid backtest
+│   ├── runtime/                 # Live + dry_run_bot
+│   └── cli/                     # live, ingest, harness_cli, research
+├── models/btcusd_m5/            # Classifier artifacts (binaries gitignored)
+├── research_btc_m5_hybrid.ipynb # Hybrid research notebook
 ├── data/raw/mt5/                # Ingested Parquet (gitignored)
 ├── data/snapshots/              # Dated research panels (gitignored)
 ├── tests/unit/                  # Domain / data / notifier tests

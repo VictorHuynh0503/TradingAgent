@@ -24,11 +24,19 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4.0"]
+research = [
+  "scikit-learn>=1.3.0",
+  "xgboost>=2.0.0",
+  "optuna>=3.4.0",
+  "lightgbm>=4.0.0",
+  "shap>=0.43.0",
+]
 
 [project.scripts]
 tradingbot-live = "tradingbot.cli.live:main"
 tradingbot-ingest = "tradingbot.cli.ingest:main"
 tradingbot-harness = "tradingbot.cli.harness_cli:main"
+tradingbot-research = "tradingbot.cli.research:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
